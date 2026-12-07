@@ -1,5 +1,6 @@
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import {
   ActivityIndicator,
   Keyboard,
@@ -141,7 +142,6 @@ export default function MedicationSearchScreen() {
   const [isSortMenuOpen, setIsSortMenuOpen] = useState(false);
   const [hasPendingInput, setHasPendingInput] = useState(true);
   const [searchState, setSearchState] = useState<SearchState>({ status: 'idle' });
-  const [selectedMedication, setSelectedMedication] = useState<MedicationSearchItem | null>(null);
 
   const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const activeControllerRef = useRef<AbortController | null>(null);
@@ -171,7 +171,6 @@ export default function MedicationSearchScreen() {
 
       const validation = validateMedicationSearchQuery(rawQuery);
       if (!validation.valid) {
-        setSelectedMedication(null);
         setHasPendingInput(true);
         setSearchState({ status: 'invalid', message: validation.message });
         return;
@@ -204,7 +203,6 @@ export default function MedicationSearchScreen() {
         }
 
         if (result.items.length === 0) {
-          setSelectedMedication(null);
           setSearchState({
             status: 'empty',
             query: result.query,
@@ -213,9 +211,6 @@ export default function MedicationSearchScreen() {
           return;
         }
 
-        setSelectedMedication((prev) =>
-          prev && result.items.some((item) => item.id === prev.id) ? prev : null,
-        );
         setSearchState({
           status: 'success',
           query: result.query,
@@ -233,7 +228,6 @@ export default function MedicationSearchScreen() {
             ? error.userMessage
             : 'İlaç araması sırasında beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.';
 
-        setSelectedMedication(null);
         setSearchState({
           status: 'error',
           query: validation.normalizedQuery,
@@ -259,14 +253,12 @@ export default function MedicationSearchScreen() {
     setHasPendingInput(true);
 
     if (nextText.trim().length === 0) {
-      setSelectedMedication(null);
       setSearchState({ status: 'idle' });
       return;
     }
 
     const validation = validateMedicationSearchQuery(nextText);
     if (!validation.valid && validation.reason === 'invalid-chars') {
-      setSelectedMedication(null);
       setSearchState({ status: 'invalid', message: validation.message });
       return;
     }
@@ -288,7 +280,6 @@ export default function MedicationSearchScreen() {
     setIsSortMenuOpen(false);
     setQuery('');
     setSortBy('relevance');
-    setSelectedMedication(null);
     setHasPendingInput(true);
     setSearchState({ status: 'idle' });
     inputRef.current?.focus();
@@ -323,9 +314,8 @@ export default function MedicationSearchScreen() {
   };
 
   const handleSelectMedication = (item: MedicationSearchItem) => {
-    // Future navigation: router.push(`/medications/${item.id}`) once Medication Details is added.
     setIsSortMenuOpen(false);
-    setSelectedMedication(item);
+    router.push({ pathname: '/medications/[id]', params: { id: item.id } });
   };
 
   const isInvalid = searchState.status === 'invalid';
@@ -338,7 +328,6 @@ export default function MedicationSearchScreen() {
       : 'İlaç adı girin (ör. Parol, Augmentin)';
 
   const renderResultCard = (item: MedicationSearchItem) => {
-    const isSelected = selectedMedication?.id === item.id;
     const metaText = formatMedicationMeta(item);
     const ingredientsLabel = item.activeIngredients.join(', ');
     const iconName = getMedicationIcon(item.pharmaceuticalForm);
@@ -348,25 +337,17 @@ export default function MedicationSearchScreen() {
       <Pressable
         key={item.id}
         accessibilityRole="button"
-        accessibilityLabel={`${item.name} ilacını seç`}
-        accessibilityState={{ selected: isSelected }}
+        accessibilityLabel={`${item.name} detaylarını görüntüle`}
         onPress={() => handleSelectMedication(item)}
         style={({ pressed }) => [
           styles.resultCard,
           isDesktop && styles.resultCardDesktop,
           isWideDesktop && styles.resultCardWide,
-          isSelected && styles.resultCardSelected,
           pressed && styles.pressed,
         ]}
       >
         <View style={styles.resultMain}>
-          <View
-            style={[
-              styles.resultIconBox,
-              isDesktop && styles.resultIconBoxDesktop,
-              isSelected && styles.resultIconBoxSelected,
-            ]}
-          >
+          <View style={[styles.resultIconBox, isDesktop && styles.resultIconBoxDesktop]}>
             <MaterialCommunityIcons
               name={iconName}
               size={isDesktop ? 26 : 22}
@@ -426,22 +407,12 @@ export default function MedicationSearchScreen() {
         )}
 
         {isDesktop ? (
-          <View style={[styles.detailsPill, isSelected && styles.detailsPillSelected]}>
-            <Text style={[styles.detailsPillText, isSelected && styles.detailsPillTextSelected]}>
-              Detayları Gör
-            </Text>
-            <Ionicons
-              name="chevron-forward"
-              size={16}
-              color={isSelected ? Colors.white : Colors.primary}
-            />
+          <View style={styles.detailsPill}>
+            <Text style={styles.detailsPillText}>Detayları Gör</Text>
+            <Ionicons name="chevron-forward" size={16} color={Colors.primary} />
           </View>
         ) : (
-          <Ionicons
-            name="chevron-forward"
-            size={20}
-            color={isSelected ? Colors.primary : Colors.textSecondary}
-          />
+          <Ionicons name="chevron-forward" size={20} color={Colors.textSecondary} />
         )}
       </Pressable>
     );
@@ -739,31 +710,6 @@ export default function MedicationSearchScreen() {
                 <Text style={styles.resultsCount}>{searchState.totalCount} sonuç bulundu</Text>
               )}
             </View>
-
-            {selectedMedication && (
-              <View style={styles.selectionBanner}>
-                <View style={styles.selectionBannerContent}>
-                  <Ionicons name="checkmark-circle-outline" size={20} color={Colors.primary} />
-                  <View style={styles.selectionBannerText}>
-                    <Text style={styles.selectionTitle}>
-                      Seçilen ilaç: {selectedMedication.name}
-                    </Text>
-                    <Text style={styles.selectionSubtitle}>
-                      İlaç detayları ekranı eklendiğinde bu seçim doğrudan detay sayfasını
-                      açacaktır.
-                    </Text>
-                  </View>
-                </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Seçimi kapat"
-                  onPress={() => setSelectedMedication(null)}
-                  style={({ pressed }) => [styles.dismissButton, pressed && styles.pressed]}
-                >
-                  <Ionicons name="close" size={18} color={Colors.textSecondary} />
-                </Pressable>
-              </View>
-            )}
 
             <View style={styles.resultsList}>{displayedItems.map(renderResultCard)}</View>
           </View>
@@ -1147,46 +1093,6 @@ const styles = StyleSheet.create({
     color: Colors.primary,
     fontWeight: '600',
   },
-  selectionBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    backgroundColor: Colors.primarySoft,
-    borderWidth: 1,
-    borderColor: Colors.primary,
-    borderRadius: 12,
-    paddingLeft: 14,
-    paddingRight: 4,
-    paddingVertical: 10,
-  },
-  selectionBannerContent: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  selectionBannerText: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  selectionTitle: {
-    fontSize: FontSizes.sm,
-    fontWeight: '600',
-    color: Colors.text,
-  },
-  selectionSubtitle: {
-    fontSize: FontSizes.xs,
-    color: Colors.textSecondary,
-  },
-  dismissButton: {
-    minWidth: 48,
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   resultsList: {
     gap: 12,
     zIndex: 1,
@@ -1208,10 +1114,6 @@ const styles = StyleSheet.create({
   resultCardWide: {
     gap: 18,
   },
-  resultCardSelected: {
-    backgroundColor: Colors.primarySoft,
-    borderColor: Colors.primary,
-  },
   resultMain: {
     flex: 1,
     minWidth: 0,
@@ -1231,9 +1133,6 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 14,
-  },
-  resultIconBoxSelected: {
-    backgroundColor: Colors.surface,
   },
   resultTextGroup: {
     flex: 1,
@@ -1306,16 +1205,10 @@ const styles = StyleSheet.create({
     borderColor: Colors.primary,
     backgroundColor: Colors.surface,
   },
-  detailsPillSelected: {
-    backgroundColor: Colors.primary,
-  },
   detailsPillText: {
     fontSize: FontSizes.sm,
     fontWeight: '600',
     color: Colors.primary,
-  },
-  detailsPillTextSelected: {
-    color: Colors.white,
   },
   pressed: {
     opacity: 0.75,

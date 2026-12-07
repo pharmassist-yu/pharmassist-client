@@ -39,6 +39,7 @@ export interface MedicationSearchResult {
 }
 
 export const MOCK_SEARCH_ERROR_QUERY = 'hata';
+export const MOCK_DETAILS_ERROR_QUERY = 'detayhata';
 
 export const QUICK_SEARCH_EXAMPLES: Record<MedicationSearchFilter, readonly string[]> = {
   name: ['Parol', 'Augmentin', 'Pedifen', 'Arveles', 'Abilify'],
@@ -339,6 +340,24 @@ export async function searchMedications({
       userMessage:
         'İlaç arama servisine şu anda ulaşılamıyor. Lütfen bağlantınızı kontrol edip tekrar deneyin.',
     });
+  }
+
+  if (searchableQuery === MOCK_DETAILS_ERROR_QUERY) {
+    return {
+      items: [
+        {
+          id: 'hata',
+          name: 'Hata Durumu Test Kaydı',
+          activeIngredients: ['Test'],
+          pharmaceuticalForm: 'Tablet',
+          summary: 'İlaç detay ekranındaki hata ve tekrar dene akışını doğrulamak için test kaydı.',
+        },
+      ],
+      totalCount: 1,
+      query,
+      filter,
+      sortBy,
+    };
   }
 
   const matchedItems = MOCK_MEDICATIONS.filter((item) =>
