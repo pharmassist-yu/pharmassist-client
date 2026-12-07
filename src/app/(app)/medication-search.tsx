@@ -272,7 +272,9 @@ export default function MedicationSearchScreen() {
     }
 
     setSearchState((prev) =>
-      prev.status === 'invalid' || prev.status === 'error' ? { status: 'idle' } : prev,
+      prev.status === 'invalid' || prev.status === 'error' || prev.status === 'loading'
+        ? { status: 'idle' }
+        : prev,
     );
   };
 
