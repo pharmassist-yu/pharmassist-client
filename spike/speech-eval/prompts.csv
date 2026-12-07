@@ -1,0 +1,23 @@
+prompt_id,expected_id,expected_text,kind,variant_note
+P01,parol,Parol,brand,
+P02,parol-plus,Parol Plus,brand,
+P03,parol-k,Parol K,brand,
+P04,augmentin,Augmentin,brand,Turkish reading (ogmentin) and foreign reading
+P05,pedifen,Pedifen,brand,
+P06,abilify,Abilify,brand,
+P07,klacid,Klacid,brand,"klasid vs klakid"
+P08,parasetamol,Parasetamol,ingredient,
+P09,ibuprofen,İbuprofen,ingredient,
+P10,amoksisilin,Amoksisilin,ingredient,
+P11,klavulanik-asit,Klavulanik asit,ingredient,
+P12,klaritromisin,Klaritromisin,ingredient,
+P13,aripiprazol,Aripiprazol,ingredient,
+P14,psodoefedrin,Psödoefedrin,ingredient,
+P15,klorfeniramin,Klorfeniramin,ingredient,
+P16,parol,Parol beş yüz miligram tablet,phrase,name plus strength and form
+P17,augmentin,Augmentin bin miligram,phrase,
+P18,pedifen,Pedifen şurup,phrase,
+P19,,Majezik,decoy,not in dataset: should give no match
+P20,,Nurofen,decoy,not in dataset: should give no match
+P21,,Arveles,decoy,not in dataset: should give no match
+P22,,Cipralex,decoy,not in dataset: should give no match

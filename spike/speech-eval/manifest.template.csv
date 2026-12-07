@@ -1,0 +1,3 @@
+file,prompt_id,speaker,condition,device
+clips/S1_quiet_P01.wav,P01,S1,quiet,phone
+clips/S1_noise_P01.wav,P01,S1,noise,phone
