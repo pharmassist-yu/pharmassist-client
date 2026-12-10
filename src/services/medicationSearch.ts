@@ -346,7 +346,7 @@ export async function searchMedications({
     return {
       items: [
         {
-          id: 'hata',
+          id: MOCK_DETAILS_ERROR_QUERY,
           name: 'Hata Durumu Test Kaydı',
           activeIngredients: ['Test'],
           pharmaceuticalForm: 'Tablet',
