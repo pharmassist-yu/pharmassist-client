@@ -106,7 +106,7 @@ function getVerificationBadgeMeta(status: VerificationStatus): {
   if (status === 'unverified') {
     return {
       label: 'Doğrulanmamış',
-      description: 'Bu bilgi mevcuttur ancak henüz resmi prospektüs ile doğrulanmamıştır.',
+      description: 'Bu bilgi sistemde mevcuttur ancak henüz resmi prospektüs ile doğrulanmamıştır.',
       background: Colors.warningSoft,
       border: Colors.warning,
       text: Colors.warning,
@@ -127,11 +127,43 @@ interface MissingFieldNoticeProps {
   text?: string;
 }
 
-function MissingFieldNotice({ text = 'Bilgi mevcut değil' }: MissingFieldNoticeProps) {
+function MissingFieldNotice({ text = 'Bilgi sistemde mevcut değil' }: MissingFieldNoticeProps) {
   return (
     <View style={styles.missingFieldPill}>
       <Ionicons name="help-circle-outline" size={15} color={Colors.textSecondary} />
       <Text style={styles.missingFieldText}>{text}</Text>
+    </View>
+  );
+}
+
+interface FieldVerificationBadgeProps {
+  status: VerificationStatus;
+  labelPrefix?: string;
+  accessibilityPrefix: string;
+}
+
+function FieldVerificationBadge({
+  status,
+  labelPrefix,
+  accessibilityPrefix,
+}: FieldVerificationBadgeProps) {
+  const meta = getVerificationBadgeMeta(status);
+  const displayLabel = labelPrefix ? `${labelPrefix}: ${meta.label}` : meta.label;
+
+  return (
+    <View
+      accessible
+      accessibilityLabel={`${accessibilityPrefix} doğrulama durumu: ${meta.label}`}
+      style={[
+        styles.fieldStatusBadge,
+        {
+          backgroundColor: meta.background,
+          borderColor: meta.border,
+        },
+      ]}
+    >
+      <Ionicons name={meta.icon} size={12} color={meta.text} />
+      <Text style={[styles.fieldStatusText, { color: meta.text }]}>{displayLabel}</Text>
     </View>
   );
 }
@@ -238,9 +270,6 @@ export default function MedicationDetailsScreen() {
   const renderDetailsContent = (medication: MedicationDetails) => {
     const verificationMeta = getVerificationBadgeMeta(medication.verificationStatus);
     const iconName = getMedicationIcon(medication.pharmaceuticalForm);
-    const showInlineUnverifiedIngredientBadge =
-      medication.verificationStatus !== 'unverified' &&
-      medication.activeIngredients.some((item) => item.verificationStatus === 'unverified');
 
     const renderDosageField = (label: string, value: string | null) => (
       <View style={[styles.dosageCell, isDosageHorizontal && styles.dosageCellHorizontal]}>
@@ -248,7 +277,7 @@ export default function MedicationDetailsScreen() {
         {value ? (
           <Text style={styles.dosageValue}>{value}</Text>
         ) : (
-          <Text style={styles.dosageMissingValue}>Bilgi mevcut değil</Text>
+          <Text style={styles.dosageMissingValue}>Sistemde mevcut değil</Text>
         )}
       </View>
     );
@@ -259,8 +288,8 @@ export default function MedicationDetailsScreen() {
       }
       return (
         <View style={styles.bulletList}>
-          {items.map((entry) => (
-            <View key={entry} style={styles.bulletRow}>
+          {items.map((entry, index) => (
+            <View key={`${entry}-${index}`} style={styles.bulletRow}>
               <View style={styles.bulletDot} />
               <Text style={styles.bulletText}>{entry}</Text>
             </View>
@@ -280,7 +309,7 @@ export default function MedicationDetailsScreen() {
         {medication.overview ? (
           <Text style={styles.bodyText}>{medication.overview}</Text>
         ) : (
-          <MissingFieldNotice text="Genel kullanım özeti mevcut değil" />
+          <MissingFieldNotice text="Genel kullanım özeti sistemde mevcut değil" />
         )}
       </View>
     );
@@ -296,19 +325,31 @@ export default function MedicationDetailsScreen() {
 
         <View style={styles.metaGrid}>
           <View style={styles.metaCell}>
-            <Text style={styles.dosageLabel}>Farmasötik Form</Text>
+            <View style={styles.metaCellHeader}>
+              <Text style={styles.dosageLabel}>Farmasötik Form</Text>
+              <FieldVerificationBadge
+                status={medication.fieldVerification.pharmaceuticalForm}
+                accessibilityPrefix="Farmasötik form"
+              />
+            </View>
             {medication.pharmaceuticalForm ? (
               <Text style={styles.dosageValue}>{medication.pharmaceuticalForm}</Text>
             ) : (
-              <MissingFieldNotice />
+              <Text style={styles.dosageMissingValue}>Sistemde mevcut değil</Text>
             )}
           </View>
           <View style={styles.metaCell}>
-            <Text style={styles.dosageLabel}>Uygulama Yolu</Text>
+            <View style={styles.metaCellHeader}>
+              <Text style={styles.dosageLabel}>Uygulama Yolu</Text>
+              <FieldVerificationBadge
+                status={medication.fieldVerification.routeOfAdministration}
+                accessibilityPrefix="Uygulama yolu"
+              />
+            </View>
             {medication.routeOfAdministration ? (
               <Text style={styles.dosageValue}>{medication.routeOfAdministration}</Text>
             ) : (
-              <MissingFieldNotice />
+              <Text style={styles.dosageMissingValue}>Sistemde mevcut değil</Text>
             )}
           </View>
         </View>
@@ -322,7 +363,7 @@ export default function MedicationDetailsScreen() {
             {renderDosageField('Günlük Maks. Doz', medication.dosage.maxDailyDose)}
           </View>
         ) : (
-          <MissingFieldNotice text="Dozaj bilgisi kaynakta mevcut değil" />
+          <MissingFieldNotice text="Dozaj bilgisi sistemde mevcut değil" />
         )}
       </View>
     );
@@ -337,7 +378,7 @@ export default function MedicationDetailsScreen() {
         </View>
         {renderBulletCardContent(
           medication.commonSideEffects,
-          'Yan etki bilgisi kaynakta mevcut değil',
+          'Yan etki bilgisi sistemde mevcut değil',
         )}
       </View>
     );
@@ -352,13 +393,29 @@ export default function MedicationDetailsScreen() {
         </View>
         {renderBulletCardContent(
           medication.precautions,
-          'Uyarı ve önlem bilgisi kaynakta mevcut değil',
+          'Uyarı ve önlem bilgisi sistemde mevcut değil',
         )}
       </View>
     );
 
     return (
       <View style={styles.detailsStack}>
+        {medication.isMockData && (
+          <View accessible style={styles.mockDataBanner}>
+            <Ionicons
+              name="information-circle-outline"
+              size={18}
+              color={Colors.primary}
+              style={styles.mockDataBannerIcon}
+            />
+            <Text style={styles.mockDataBannerText}>
+              <Text style={styles.mockDataBannerTitle}>Örnek Veri (Mock): </Text>
+              Bu ekranda gösterilen ilaç bilgileri, doğrulama durumları ve kaynak referansları
+              geliştirme amaçlı örnek verilerdir; resmi TİTCK kaydı değildir.
+            </Text>
+          </View>
+        )}
+
         {/* Hero Card (Right 35% slot reserved for future "+ İlaçlarıma Ekle" button on desktop >= 768px) */}
         <View style={[styles.heroCard, isTwoColumnGrid && styles.heroCardDesktop]}>
           <View style={[styles.heroTopRow, isDesktop && styles.heroTopRowDesktop]}>
@@ -372,43 +429,43 @@ export default function MedicationDetailsScreen() {
               </View>
 
               <View style={styles.heroTitleGroup}>
-                <Text style={[styles.heroTitle, isDesktop && styles.heroTitleDesktop]}>
-                  {medication.name}
-                </Text>
+                <View style={styles.heroTitleRow}>
+                  <Text style={[styles.heroTitle, isDesktop && styles.heroTitleDesktop]}>
+                    {medication.name}
+                  </Text>
+                  <FieldVerificationBadge
+                    status={medication.fieldVerification.name}
+                    labelPrefix="İlaç Adı"
+                    accessibilityPrefix="İlaç adı"
+                  />
+                </View>
 
                 {medication.activeIngredients.length === 0 ? (
-                  <MissingFieldNotice text="Etken madde bilgisi mevcut değil" />
+                  <MissingFieldNotice text="Etken madde bilgisi sistemde mevcut değil" />
                 ) : (
-                  <View style={styles.ingredientsInlineRow}>
-                    <Text style={styles.ingredientsInlineText}>
-                      <Text style={styles.ingredientPrefix}>
-                        {medication.activeIngredients.length > 1
-                          ? 'Etken Maddeler: '
-                          : 'Etken Madde: '}
-                      </Text>
+                  <View style={styles.ingredientsSection}>
+                    <Text style={styles.ingredientPrefix}>
+                      {medication.activeIngredients.length > 1 ? 'Etken Maddeler' : 'Etken Madde'}
+                    </Text>
+                    <View style={styles.ingredientsList}>
                       {medication.activeIngredients.map((ingredient, index) => {
-                        const isLast = index === medication.activeIngredients.length - 1;
+                        const strength = ingredient.strength?.trim();
                         return (
-                          <Text key={ingredient.name}>
-                            <Text style={styles.ingredientName}>{ingredient.name}</Text>{' '}
-                            {ingredient.strength ? (
-                              <Text style={styles.ingredientStrength}>({ingredient.strength})</Text>
-                            ) : (
-                              <Text style={styles.ingredientMissingStrength}>
-                                (Doz bilgisi mevcut değil)
-                              </Text>
-                            )}
-                            {!isLast ? <Text style={styles.ingredientComma}>, </Text> : null}
-                          </Text>
+                          <View key={`${ingredient.name}-${index}`} style={styles.ingredientChip}>
+                            <Text style={styles.ingredientChipText}>
+                              <Text style={styles.ingredientName}>{ingredient.name}</Text>
+                              {strength ? (
+                                <Text style={styles.ingredientStrength}>{` (${strength})`}</Text>
+                              ) : null}
+                            </Text>
+                            <FieldVerificationBadge
+                              status={ingredient.verificationStatus}
+                              accessibilityPrefix={`Etken madde ${ingredient.name}`}
+                            />
+                          </View>
                         );
                       })}
-                    </Text>
-                    {showInlineUnverifiedIngredientBadge && (
-                      <View style={styles.miniUnverifiedBadge}>
-                        <Ionicons name="alert-circle-outline" size={13} color={Colors.warning} />
-                        <Text style={styles.miniUnverifiedText}>Doğrulanmamış</Text>
-                      </View>
-                    )}
+                    </View>
                   </View>
                 )}
 
@@ -428,15 +485,15 @@ export default function MedicationDetailsScreen() {
                       color={verificationMeta.text}
                     />
                     <Text style={[styles.verificationPillText, { color: verificationMeta.text }]}>
-                      {verificationMeta.label}
+                      Genel Kayıt: {verificationMeta.label}
                     </Text>
                   </View>
 
-                  {medication.tags.map((tag) => {
+                  {medication.tags.map((tag, index) => {
                     const palette = getTagColors(tag.tone);
                     return (
                       <View
-                        key={tag.label}
+                        key={`${tag.label}-${index}`}
                         style={[styles.tagPill, { backgroundColor: palette.background }]}
                       >
                         <MaterialCommunityIcons name={tag.icon} size={14} color={palette.icon} />
@@ -521,7 +578,7 @@ export default function MedicationDetailsScreen() {
             </View>
           </View>
 
-          {medication.verificationNote && (
+          {medication.verificationStatus === 'verified' && medication.verificationNote && (
             <Text style={styles.sourceNote}>{medication.verificationNote}</Text>
           )}
 
@@ -557,7 +614,7 @@ export default function MedicationDetailsScreen() {
               })}
             </View>
           ) : (
-            <MissingFieldNotice text="Bu ilaç için kayıtlı resmi kaynak referansı mevcut değil" />
+            <MissingFieldNotice text="Bu ilaç için kayıtlı kaynak referansı sistemde mevcut değil" />
           )}
         </View>
       </View>
@@ -672,6 +729,30 @@ const styles = StyleSheet.create({
   detailsStack: {
     gap: 16,
   },
+  mockDataBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: Colors.primarySoft,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  mockDataBannerIcon: {
+    marginTop: 1,
+  },
+  mockDataBannerTitle: {
+    fontWeight: '700',
+    color: Colors.primary,
+  },
+  mockDataBannerText: {
+    flex: 1,
+    fontSize: FontSizes.xs,
+    color: Colors.text,
+    lineHeight: 18,
+  },
   heroCard: {
     backgroundColor: Colors.surface,
     borderWidth: 1,
@@ -724,31 +805,54 @@ const styles = StyleSheet.create({
   heroTitleGroup: {
     flex: 1,
     minWidth: 0,
+    gap: 10,
+  },
+  heroTitleRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: 8,
   },
   heroTitle: {
     fontSize: FontSizes.lg,
     fontWeight: '700',
     color: Colors.text,
+    flexShrink: 1,
   },
   heroTitleDesktop: {
     fontSize: FontSizes.xl,
     color: Colors.primary,
   },
-  ingredientsInlineRow: {
+  ingredientsSection: {
+    gap: 6,
+  },
+  ingredientPrefix: {
+    fontSize: FontSizes.xs,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  ingredientsList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  ingredientChip: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    maxWidth: '100%',
   },
-  ingredientsInlineText: {
+  ingredientChipText: {
     fontSize: FontSizes.sm,
-    lineHeight: 22,
+    lineHeight: 20,
     flexShrink: 1,
-  },
-  ingredientPrefix: {
-    fontWeight: '500',
-    color: Colors.textSecondary,
   },
   ingredientName: {
     fontWeight: '600',
@@ -758,27 +862,19 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: Colors.primary,
   },
-  ingredientMissingStrength: {
-    fontSize: FontSizes.xs,
-    color: Colors.textSecondary,
-    fontStyle: 'italic',
-  },
-  ingredientComma: {
-    color: Colors.textSecondary,
-  },
-  miniUnverifiedBadge: {
+  fieldStatusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: Colors.warningSoft,
-    paddingHorizontal: 8,
+    paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: 999,
+    borderWidth: 1,
+    flexShrink: 0,
   },
-  miniUnverifiedText: {
+  fieldStatusText: {
     fontSize: FontSizes.xs,
     fontWeight: '600',
-    color: Colors.warning,
   },
   badgeWrapRow: {
     flexDirection: 'row',
@@ -889,8 +985,19 @@ const styles = StyleSheet.create({
   },
   metaCell: {
     flexGrow: 1,
-    flexBasis: 140,
-    gap: 4,
+    flexBasis: 160,
+    minWidth: 0,
+    backgroundColor: Colors.background,
+    borderRadius: 10,
+    padding: 12,
+    gap: 6,
+  },
+  metaCellHeader: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
   },
   divider: {
     height: 1,

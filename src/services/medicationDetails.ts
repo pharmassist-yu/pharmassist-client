@@ -3,6 +3,12 @@ import { type MedicationTag } from '@/services/medicationSearch';
 
 export type VerificationStatus = 'verified' | 'unverified' | 'missing';
 
+export interface MedicationFieldVerification {
+  name: VerificationStatus;
+  pharmaceuticalForm: VerificationStatus;
+  routeOfAdministration: VerificationStatus;
+}
+
 export interface MedicationActiveIngredient {
   name: string;
   strength: string | null;
@@ -28,8 +34,10 @@ export interface MedicationSourceReference {
 export interface MedicationDetails {
   id: string;
   name: string;
+  isMockData?: boolean;
   verificationStatus: VerificationStatus;
   verificationNote?: string;
+  fieldVerification: MedicationFieldVerification;
   activeIngredients: MedicationActiveIngredient[];
   pharmaceuticalForm: string | null;
   routeOfAdministration: string | null;
@@ -41,7 +49,7 @@ export interface MedicationDetails {
   sources: MedicationSourceReference[];
 }
 
-export const MOCK_DETAILS_ERROR_ID = 'hata';
+export const MOCK_DETAILS_ERROR_ID = 'detayhata';
 
 const MOCK_LATENCY_MS = 360;
 
@@ -63,8 +71,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-parol-500-tablet': {
     id: 'med-parol-500-tablet',
     name: 'PAROL 500 mg Tablet',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'TİTCK resmi Kısa Ürün Bilgisi (KÜB) ve Kullanma Talimatı ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [
       { name: 'Parasetamol', strength: '500 mg', verificationStatus: 'verified' },
     ],
@@ -95,19 +108,15 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-parol-500-kub',
         title: 'PAROL 500 mg Tablet — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-1142',
-        lastUpdated: '14.03.2025',
         verificationStatus: 'verified',
       },
       {
         id: 'src-parol-500-kt',
         title: 'PAROL 500 mg Tablet — Kullanma Talimatı',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KT',
-        referenceCode: 'TİTCK-KT-2025-1142',
-        lastUpdated: '14.03.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -115,8 +124,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-parol-120-susp': {
     id: 'med-parol-120-susp',
     name: 'PAROL 120 mg/5 mL Oral Süspansiyon',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'TİTCK resmi Kısa Ürün Bilgisi (KÜB) ve Kullanma Talimatı ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [
       { name: 'Parasetamol', strength: '120 mg / 5 mL', verificationStatus: 'verified' },
     ],
@@ -143,10 +157,8 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-parol-susp-kub',
         title: 'PAROL 120 mg/5 mL Oral Süspansiyon — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-1148',
-        lastUpdated: '09.02.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -154,8 +166,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-parol-plus-tablet': {
     id: 'med-parol-plus-tablet',
     name: 'PAROL PLUS 250/150/50 mg Tablet',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'Çoklu etken madde bileşimi TİTCK resmi kayıtları ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [
       { name: 'Parasetamol', strength: '250 mg', verificationStatus: 'verified' },
       { name: 'Propifenazon', strength: '150 mg', verificationStatus: 'verified' },
@@ -188,19 +205,15 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-parol-plus-kub',
         title: 'PAROL PLUS Tablet — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-1190',
-        lastUpdated: '21.01.2025',
         verificationStatus: 'verified',
       },
       {
         id: 'src-parol-plus-kt',
         title: 'PAROL PLUS Tablet — Kullanma Talimatı',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KT',
-        referenceCode: 'TİTCK-KT-2025-1190',
-        lastUpdated: '21.01.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -208,8 +221,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-augmentin-500-125': {
     id: 'med-augmentin-500-125',
     name: 'AUGMENTİN-BID 500/125 mg Film Kaplı Tablet',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'TİTCK resmi Kısa Ürün Bilgisi (KÜB) ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [
       { name: 'Amoksisilin', strength: '500 mg', verificationStatus: 'verified' },
       { name: 'Klavulanik Asit', strength: '125 mg', verificationStatus: 'verified' },
@@ -237,10 +255,8 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-aug-500-kub',
         title: 'AUGMENTİN-BID 500/125 mg — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-2041',
-        lastUpdated: '03.04.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -248,8 +264,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-augmentin-875-125': {
     id: 'med-augmentin-875-125',
     name: 'AUGMENTİN-BID 875/125 mg Film Kaplı Tablet',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'TİTCK resmi Kısa Ürün Bilgisi (KÜB) ve Kullanma Talimatı ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [
       { name: 'Amoksisilin', strength: '875 mg', verificationStatus: 'verified' },
       { name: 'Klavulanik Asit', strength: '125 mg', verificationStatus: 'verified' },
@@ -277,19 +298,15 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-aug-875-kub',
         title: 'AUGMENTİN-BID 875/125 mg — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-2045',
-        lastUpdated: '03.04.2025',
         verificationStatus: 'verified',
       },
       {
         id: 'src-aug-875-kt',
         title: 'AUGMENTİN-BID 875/125 mg — Kullanma Talimatı',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KT',
-        referenceCode: 'TİTCK-KT-2025-2045',
-        lastUpdated: '03.04.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -297,8 +314,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-augmentin-400-57-susp': {
     id: 'med-augmentin-400-57-susp',
     name: 'AUGMENTİN-BID 400/57 mg/5 mL Süspansiyon İçin Kuru Toz',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'TİTCK resmi pediatrik prospektüs kaydı ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [
       { name: 'Amoksisilin', strength: '400 mg / 5 mL', verificationStatus: 'verified' },
       { name: 'Klavulanik Asit', strength: '57 mg / 5 mL', verificationStatus: 'verified' },
@@ -325,10 +347,8 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-aug-400-kub',
         title: 'AUGMENTİN-BID 400/57 mg Süspansiyon — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-2050',
-        lastUpdated: '18.02.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -336,8 +356,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-pedifen-100-syrup': {
     id: 'med-pedifen-100-syrup',
     name: 'PEDİFEN 100 mg/5 mL Pediatrik Şurup',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'TİTCK resmi kayıtları ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [
       { name: 'İbuprofen', strength: '100 mg / 5 mL', verificationStatus: 'verified' },
     ],
@@ -363,10 +388,8 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-pedifen-kub',
         title: 'PEDİFEN 100 mg/5 mL Şurup — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-3012',
-        lastUpdated: '11.01.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -374,8 +397,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-nurofen-400-tablet': {
     id: 'med-nurofen-400-tablet',
     name: 'NUROFEN 400 mg Kaplı Tablet',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'TİTCK resmi Kısa Ürün Bilgisi (KÜB) ve Kullanma Talimatı ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [{ name: 'İbuprofen', strength: '400 mg', verificationStatus: 'verified' }],
     pharmaceuticalForm: 'Kaplı Tablet',
     routeOfAdministration: 'Ağızdan (Oral)',
@@ -400,19 +428,15 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-nurofen-kub',
         title: 'NUROFEN 400 mg Kaplı Tablet — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-3088',
-        lastUpdated: '27.02.2025',
         verificationStatus: 'verified',
       },
       {
         id: 'src-nurofen-kt',
         title: 'NUROFEN 400 mg Kaplı Tablet — Kullanma Talimatı',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KT',
-        referenceCode: 'TİTCK-KT-2025-3088',
-        lastUpdated: '27.02.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -420,8 +444,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-arveles-25-tablet': {
     id: 'med-arveles-25-tablet',
     name: 'ARVELES 25 mg Film Kaplı Tablet',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'TİTCK resmi kayıtları ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [
       { name: 'Deksketoprofen', strength: '25 mg', verificationStatus: 'verified' },
     ],
@@ -447,10 +476,8 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-arveles-kub',
         title: 'ARVELES 25 mg Film Kaplı Tablet — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-3150',
-        lastUpdated: '19.03.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -458,9 +485,14 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-majezik-100-tablet': {
     id: 'med-majezik-100-tablet',
     name: 'MAJEZİK 100 mg Film Kaplı Tablet',
+    isMockData: true,
     verificationStatus: 'unverified',
-    verificationNote:
-      'Bu kayıt otomatik ayrıştırma sonrası oluşturulmuştur; resmi TİTCK prospektüs doğrulaması henüz tamamlanmamıştır.',
+    verificationNote: 'Bu kayıttaki bazı alanlar henüz resmi prospektüs ile doğrulanmamıştır.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'unverified',
+    },
     activeIngredients: [
       { name: 'Flurbiprofen', strength: '100 mg', verificationStatus: 'unverified' },
     ],
@@ -483,10 +515,8 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-majezik-draft',
         title: 'MAJEZİK 100 mg — Otomatik Ayrıştırılmış Ön Kayıt',
-        publisher: 'PharmAssist Veri Hattı',
+        publisher: 'Örnek Veri Hattı',
         documentType: 'Ön Kayıt',
-        referenceCode: 'DRAFT-2026-0412',
-        lastUpdated: '02.12.2026',
         verificationStatus: 'unverified',
       },
     ],
@@ -494,8 +524,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-abilify-5-tablet': {
     id: 'med-abilify-5-tablet',
     name: 'ABILIFY 5 mg Tablet',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'TİTCK resmi Kısa Ürün Bilgisi (KÜB) ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [{ name: 'Aripiprazol', strength: '5 mg', verificationStatus: 'verified' }],
     pharmaceuticalForm: 'Tablet',
     routeOfAdministration: 'Ağızdan (Oral)',
@@ -516,10 +551,8 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-abilify-5-kub',
         title: 'ABILIFY 5 mg Tablet — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-4105',
-        lastUpdated: '15.01.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -527,8 +560,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-abilify-10-tablet': {
     id: 'med-abilify-10-tablet',
     name: 'ABILIFY 10 mg Tablet',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'TİTCK resmi Kısa Ürün Bilgisi (KÜB) ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [{ name: 'Aripiprazol', strength: '10 mg', verificationStatus: 'verified' }],
     pharmaceuticalForm: 'Tablet',
     routeOfAdministration: 'Ağızdan (Oral)',
@@ -549,10 +587,8 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-abilify-10-kub',
         title: 'ABILIFY 10 mg Tablet — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-4110',
-        lastUpdated: '15.01.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -560,8 +596,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-klacid-500-tablet': {
     id: 'med-klacid-500-tablet',
     name: 'KLACİD 500 mg Film Kaplı Tablet',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'TİTCK resmi kayıtları ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [
       { name: 'Klaritromisin', strength: '500 mg', verificationStatus: 'verified' },
     ],
@@ -587,10 +628,8 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-klacid-kub',
         title: 'KLACİD 500 mg Film Kaplı Tablet — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-5020',
-        lastUpdated: '05.03.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -598,8 +637,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-ventolin-100-inhaler': {
     id: 'med-ventolin-100-inhaler',
     name: 'VENTOLİN 100 mcg İnhalasyon Aerosolu',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'TİTCK resmi Kısa Ürün Bilgisi (KÜB) ve Kullanma Talimatı ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [
       { name: 'Salbutamol', strength: '100 mcg / doz', verificationStatus: 'verified' },
     ],
@@ -625,10 +669,8 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-ventolin-kub',
         title: 'VENTOLİN 100 mcg İnhalasyon Aerosolu — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-6011',
-        lastUpdated: '22.02.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -636,8 +678,13 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-coraspin-100-tablet': {
     id: 'med-coraspin-100-tablet',
     name: 'CORASPİN 100 mg Enterik Kaplı Tablet',
+    isMockData: true,
     verificationStatus: 'verified',
-    verificationNote: 'TİTCK resmi kayıtları ile doğrulandı.',
+    fieldVerification: {
+      name: 'verified',
+      pharmaceuticalForm: 'verified',
+      routeOfAdministration: 'verified',
+    },
     activeIngredients: [
       { name: 'Asetilsalisilik Asit', strength: '100 mg', verificationStatus: 'verified' },
     ],
@@ -660,10 +707,8 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
       {
         id: 'src-coraspin-kub',
         title: 'CORASPİN 100 mg Enterik Kaplı Tablet — Kısa Ürün Bilgisi',
-        publisher: 'TİTCK',
+        publisher: 'Örnek Kaynak',
         documentType: 'KÜB',
-        referenceCode: 'TİTCK-KÜB-2025-7004',
-        lastUpdated: '12.03.2025',
         verificationStatus: 'verified',
       },
     ],
@@ -671,11 +716,17 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
   'med-becozyme-c-forte': {
     id: 'med-becozyme-c-forte',
     name: 'BECOZYME-C FORTE Lak Tablet',
+    isMockData: true,
     verificationStatus: 'missing',
     verificationNote:
-      'Bu ilaç kaydı için henüz doğrulanmış prospektüs eşleştirmesi yapılmamıştır; bazı alanlar kaynakta mevcut değildir.',
+      'Bu ilaç kaydı için henüz doğrulanmış prospektüs eşleştirmesi yapılmamıştır; bazı alanlar sistemde mevcut değildir.',
+    fieldVerification: {
+      name: 'unverified',
+      pharmaceuticalForm: 'unverified',
+      routeOfAdministration: 'missing',
+    },
     activeIngredients: [
-      { name: 'B Vitamini Kompleksi', strength: null, verificationStatus: 'missing' },
+      { name: 'B Vitamini Kompleksi', strength: null, verificationStatus: 'unverified' },
       { name: 'Askorbik Asit', strength: null, verificationStatus: 'missing' },
     ],
     pharmaceuticalForm: 'Lak Tablet',
@@ -690,6 +741,14 @@ const MOCK_MEDICATION_DETAILS: Readonly<Record<string, MedicationDetails>> = {
     sources: [],
   },
 };
+
+/**
+ * Own-property-only Map lookup prevents inherited Object.prototype keys
+ * (e.g. "constructor", "toString", "__proto__") from resolving as medication records.
+ */
+const MOCK_MEDICATION_DETAILS_BY_ID = new Map<string, MedicationDetails>(
+  Object.entries(MOCK_MEDICATION_DETAILS),
+);
 
 function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -733,7 +792,7 @@ export async function getMedicationDetails(
     });
   }
 
-  const record = MOCK_MEDICATION_DETAILS[normalizedId];
+  const record = MOCK_MEDICATION_DETAILS_BY_ID.get(normalizedId);
   if (!record) {
     throw new MedicationNotFoundError(normalizedId);
   }
