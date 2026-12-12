@@ -74,6 +74,16 @@ interface BackendSearchErrorPayload {
   reason?: string;
 }
 
+const INVALID_RESPONSE_USER_MESSAGE =
+  'Arama sonuçları beklenen biçimde alınamadı. Lütfen daha sonra tekrar deneyin.';
+
+function createInvalidResponseError(technicalMessage: string): ApiError {
+  return new ApiError(technicalMessage, {
+    code: 'INVALID_RESPONSE',
+    userMessage: INVALID_RESPONSE_USER_MESSAGE,
+  });
+}
+
 function isPlainObject(value: unknown): value is UnknownRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -91,7 +101,7 @@ function readIdentifier(value: unknown): string | undefined {
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : undefined;
   }
-  if (typeof value === 'number' && Number.isFinite(value)) {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
     return String(value);
   }
   return undefined;
@@ -102,6 +112,23 @@ function readNonNegativeInteger(value: unknown): number | undefined {
     return value;
   }
   return undefined;
+}
+
+function readOptionalString(
+  value: unknown,
+  fieldName: string,
+  itemIndex: number,
+): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== 'string') {
+    throw createInvalidResponseError(
+      `Invalid optional field "${fieldName}" at medication item index ${itemIndex}.`,
+    );
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
 function parseFilterValue(value: unknown): MedicationSearchFilter | undefined {
@@ -118,36 +145,49 @@ function parseSortValue(value: unknown): MedicationSortOption | undefined {
   return undefined;
 }
 
-function normalizeActiveIngredients(raw: unknown): string[] {
+function parseActiveIngredients(raw: unknown, itemIndex: number): string[] {
   if (!Array.isArray(raw)) {
-    return [];
+    throw createInvalidResponseError(
+      `Field "activeIngredients" must be an array at medication item index ${itemIndex}.`,
+    );
   }
 
   const ingredients: string[] = [];
-  for (const entry of raw) {
-    const name = readNonEmptyString(entry);
-    if (name) {
-      ingredients.push(name);
+  for (let i = 0; i < raw.length; i += 1) {
+    const name = readNonEmptyString(raw[i]);
+    if (!name) {
+      throw createInvalidResponseError(
+        `Invalid active ingredient entry at item index ${itemIndex}, ingredient index ${i}.`,
+      );
     }
+    ingredients.push(name);
   }
   return ingredients;
 }
 
-function mapRawMedicationItem(raw: unknown): MedicationSearchItem | null {
+function parseRawMedicationItem(raw: unknown, itemIndex: number): MedicationSearchItem {
   if (!isPlainObject(raw)) {
-    return null;
+    throw createInvalidResponseError(
+      `Medication search item at index ${itemIndex} must be an object.`,
+    );
   }
 
   const id = readIdentifier(raw.id);
   const name = readNonEmptyString(raw.name);
 
   if (!id || !name) {
-    return null;
+    throw createInvalidResponseError(
+      `Medication search item at index ${itemIndex} is missing required "id" or "name".`,
+    );
   }
 
-  const activeIngredients = normalizeActiveIngredients(raw.activeIngredients);
-  const strength = readNonEmptyString(raw.strength);
-  const pharmaceuticalForm = readNonEmptyString(raw.pharmaceuticalForm);
+  const activeIngredients = parseActiveIngredients(raw.activeIngredients, itemIndex);
+  const strength = readOptionalString(raw.strength, 'strength', itemIndex);
+  const pharmaceuticalForm = readOptionalString(
+    raw.pharmaceuticalForm,
+    'pharmaceuticalForm',
+    itemIndex,
+  );
 
   return {
     id,
@@ -158,53 +198,48 @@ function mapRawMedicationItem(raw: unknown): MedicationSearchItem | null {
   };
 }
 
-function parseMedicationSearchResponse(
-  rawData: unknown,
-  fallback: {
-    query: string;
-    filter: MedicationSearchFilter;
-    sortBy: MedicationSortOption;
-  },
-): MedicationSearchResult {
+function parseMedicationSearchResponse(rawData: unknown): MedicationSearchResult {
   if (!isPlainObject(rawData) || !Array.isArray(rawData.items)) {
-    throw new ApiError('Unexpected medication search response payload.', {
-      code: 'INVALID_RESPONSE',
-      userMessage: 'Arama sonuçları işlenirken bir sorun oluştu. Lütfen tekrar deneyin.',
-    });
+    throw createInvalidResponseError('Unexpected medication search response payload.');
   }
 
   const seenIds = new Set<string>();
   const normalizedItems: MedicationSearchItem[] = [];
 
-  for (const entry of rawData.items) {
-    const mapped = mapRawMedicationItem(entry);
-    if (!mapped || seenIds.has(mapped.id)) {
-      continue;
+  for (let i = 0; i < rawData.items.length; i += 1) {
+    const item = parseRawMedicationItem(rawData.items[i], i);
+    if (seenIds.has(item.id)) {
+      throw createInvalidResponseError(
+        `Duplicate medication ID "${item.id}" returned in search response.`,
+      );
     }
-    seenIds.add(mapped.id);
-    normalizedItems.push(mapped);
+    seenIds.add(item.id);
+    normalizedItems.push(item);
   }
 
-  // Prevent silently masking a schema mismatch as an empty result set.
-  if (rawData.items.length > 0 && normalizedItems.length === 0) {
-    throw new ApiError('Backend returned medication records that could not be parsed.', {
-      code: 'INVALID_RESPONSE',
-      userMessage: 'Arama sonuçları beklenen biçimde alınamadı. Lütfen daha sonra tekrar deneyin.',
-    });
+  const totalCount = readNonNegativeInteger(rawData.totalCount);
+  if (totalCount === undefined || totalCount < normalizedItems.length) {
+    throw createInvalidResponseError(
+      'Invalid or inconsistent "totalCount" in medication search response.',
+    );
   }
 
-  const declaredTotal = readNonNegativeInteger(rawData.totalCount);
-  const totalCount =
-    declaredTotal !== undefined && declaredTotal >= normalizedItems.length
-      ? declaredTotal
-      : normalizedItems.length;
+  const query = readNonEmptyString(rawData.query);
+  const filter = parseFilterValue(rawData.filter);
+  const sortBy = parseSortValue(rawData.sortBy);
+
+  if (!query || !filter || !sortBy) {
+    throw createInvalidResponseError(
+      'Missing or invalid response metadata ("query", "filter", or "sortBy").',
+    );
+  }
 
   return {
     items: normalizedItems,
     totalCount,
-    query: readNonEmptyString(rawData.query) ?? fallback.query,
-    filter: parseFilterValue(rawData.filter) ?? fallback.filter,
-    sortBy: parseSortValue(rawData.sortBy) ?? fallback.sortBy,
+    query,
+    filter,
+    sortBy,
   };
 }
 
@@ -398,11 +433,7 @@ export async function searchMedications({
       throw new SearchAbortedError();
     }
 
-    return parseMedicationSearchResponse(data, {
-      query: validation.normalizedQuery,
-      filter,
-      sortBy,
-    });
+    return parseMedicationSearchResponse(data);
   } catch (error) {
     if (error instanceof SearchAbortedError || isAbortLikeError(error, signal)) {
       throw new SearchAbortedError();
