@@ -371,7 +371,36 @@ However, incorrect ingredient names, strength recognition errors, missing text, 
 
 Expo Text Extractor is therefore recommended for further development, subject to Android validation and the implementation of medication database verification and user confirmation mechanisms.
 
-## 12. References
+## 12. Running the Proof of Concept
+
+### Prerequisites
+
+- iOS: macOS with Xcode and a physical iPhone
+- Android: Android Studio / Android SDK and a physical device
+- A test account for signing in to PharmAssist
+
+### Steps
+
+1. Install dependencies: `npm ci`
+2. iOS only: set a local `ios.bundleIdentifier` in `app.json` and select
+   your Apple development team in Xcode. Do not commit personal signing values.
+3. Build and install the development build:
+   - iOS: `npx expo run:ios --device`
+   - Android (unverified): `npx expo run:android --device`
+4. When reopening the app later, start the development server with
+   `npx expo start --dev-client`. Add `--tunnel` if the device and
+   computer are not on the same network.
+5. Sign in, open the medication search screen, and select **OCR Test**.
+6. Capture or select a medication package image.
+
+### Notes
+
+- Expo Go does not support the native OCR module.
+- The OCR Test button is shown only in development builds.
+- Android execution was not verified in this study.
+- iOS device installation may require manual code signing (see Section 8).
+
+## 13. References
 
 - Expo Text Extractor:
   https://github.com/pchalupa/expo-text-extractor
