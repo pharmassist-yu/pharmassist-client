@@ -60,7 +60,9 @@ Open Home (**Ana Sayfa**) and check the **Sunucu Bağlantısı** card. A success
 - `src/app/` — Expo Router screens and layouts
 - `src/components/` — Reusable UI components
 - `src/constants/` — Design tokens (colors, typography)
+- `src/contexts/` — Authentication session and in-memory profile state
 - `src/services/` — API client and backend service calls
+- `src/types/` — Shared TypeScript data types
 
 ## Checks
 
@@ -69,6 +71,44 @@ Open Home (**Ana Sayfa**) and check the **Sunucu Bağlantısı** card. A success
 - `npx tsc --noEmit` — Check TypeScript types
 
 After a fresh clone, start Expo once before running the TypeScript check so Expo Router can generate the route types.
+
+### Health profile verification
+
+The health profile is held in the authenticated session's React context only. Signing out clears it, and each sign-in starts with an empty profile. The profile screen's draft is discarded when switching sessions. No health-profile values are sent to the backend, persisted, or logged.
+
+The repository does not contain a separate approved field specification. The current SCRUM-124 screen defines the fields used here: name, email, birth date, sex, pregnancy status, and breastfeeding status. Name, email, birth date, and sex are required (the explicit "Belirtilmedi" sex option is valid); pregnancy and breastfeeding status are optional. Birth dates are restricted to 01.01.1900 through today. Age is derived and is not an editable numeric field.
+
+Conditions and allergies use the existing selection lists, not free-text entry. The four existing condition options and six existing allergy options remain unchanged; allergy options retain their "Etken Madde" or "Yardımcı Madde" category in the editor and saved profile. The lists are not used to prepopulate saved profile records. Duplicate detection uses the selected option ID and allows an edited record to keep its own selection.
+
+The final UI updates preserve the SCRUM-124 selection-based design while stabilizing the gender, pregnancy, and breastfeeding cards across selection and validation states. The web birth-date field automatically formats partial or complete input as `GG.AA.YYYY`, including manual separators and either paste format. On mobile, the screen scrolls above the keyboard and dismisses it when appropriate; the iOS birth-date picker opens in a separate modal with a native wheel picker and explicit confirm/cancel actions.
+
+| Scenario | Expected result | Actual result |
+| --- | --- | --- |
+| Required/optional fields, invalid formats and dates, date boundaries, selection validation and duplicates | Valid values pass; invalid or missing required values fail; optional statuses may be empty; date and selection rules are enforced | Passed in the repeatable validation suite (8 tests) |
+| Radio-card layout across gender/status selections and validation errors | Cards retain equal desktop dimensions; mobile cards stack; validation messages stay below their cards | Web manual tests and iOS Expo Go manual tests passed |
+| Web birth-date typing, manual separators, paste, editing/deletion and invalid calendar dates | Input formats as `GG.AA.YYYY`, remains editable, and invalid calendar dates are not corrected | Web manual tests passed |
+| iOS keyboard scrolling and date picker | Focused inputs remain accessible; lower sections can be reached; the modal wheel supports today, confirmation applies the draft, and cancellation leaves the saved value unchanged | iOS manual tests using Expo Go passed |
+| Android device compatibility | Existing Android date picker and screen remain usable | Device testing not performed |
+| Navigation, logout, a new login, storage, and logging | Saved profile survives navigation; logout clears data; a new session starts empty; no persistence/logging | Context and screen lifecycle reviewed; no runtime session/logout test was performed |
+
+Checks run for this change:
+
+- `npx.cmd tsc --noEmit` — passed.
+- `npm.cmd run lint` — passed.
+- `npm.cmd run test:health-profile` — passed (8 tests; Node emitted a non-fatal module-type warning while loading the TypeScript service).
+- `npx.cmd prettier --check README.md package.json 'src/app/(app)/health-profile.tsx' src/contexts/AuthContext.tsx src/services/healthProfileValidation.ts src/types/healthProfile.ts tests/healthProfileValidation.test.mjs` — passed.
+- `npx.cmd expo export --platform web --output-dir <temporary-directory>` — passed.
+- `git diff --check` — passed.
+- `npm.cmd run format:check` — still fails on 24 existing, untouched files: `.prettierrc`,
+  `app.json`, `assets/expo.icon/icon.json`, `eslint.config.js`, `src/app/_layout.tsx`,
+  `src/app/(app)/_layout.tsx`, `src/app/(app)/home.tsx`, `src/app/(app)/medication-search.tsx`,
+  `src/app/(app)/medications/[id].tsx`, `src/app/(app)/reminders.tsx`,
+  `src/app/(auth)/_layout.tsx`, `src/app/(auth)/login.tsx`, `src/app/(auth)/welcome.tsx`,
+  `src/app/index.tsx`, `src/components/AppShell.tsx`, `src/components/PlaceholderCard.tsx`,
+  `src/constants/colors.ts`, `src/constants/typography.ts`, `src/services/api.ts`,
+  `src/services/loginValidation.ts`, `src/services/medicationDetails.ts`,
+  `src/services/medicationSearch.ts`, `src/services/medicationSearchValidation.ts`, and
+  `tsconfig.json`. Changed files pass the targeted Prettier check.
 
 ## Mock login
 

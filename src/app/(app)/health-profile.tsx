@@ -1,8 +1,10 @@
-import { type ComponentProps, useState } from 'react';
+import { type ComponentProps, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { DateTimePicker } from '@expo/ui/community/datetime-picker';
 import {
+  Keyboard,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -10,23 +12,32 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  TouchableWithoutFeedback,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useIsDesktop } from '@/components/AppShell';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Colors } from '@/constants/colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { FontSizes } from '@/constants/typography';
+import {
+  calculateAge,
+  formatDateOfBirth,
+  formatDateOfBirthInput,
+  parseDateOfBirth,
+  validateHealthRecordSelection,
+  validatePersonalHealthInformation,
+  type PersonalHealthInformationErrors,
+} from '@/services/healthProfileValidation';
+import {
+  type AllergyCategory,
+  type HealthRecord,
+  type PersonalHealthInformation,
+} from '@/types/healthProfile';
 
 type RecordKind = 'condition' | 'allergy';
 type RecordAction = 'add' | 'edit' | 'remove';
-type AllergyCategory = 'Etken Madde' | 'Yardımcı Madde';
-
-interface HealthRecord {
-  id: string;
-  name: string;
-  category?: AllergyCategory;
-}
 
 interface RecordEditor {
   kind: RecordKind;
@@ -36,22 +47,13 @@ interface RecordEditor {
   error?: string;
 }
 
-interface ProfileData {
-  fullName: string;
-  email: string;
-  dateOfBirth: string;
-  sexId: string;
-  pregnancyStatusId: string;
-  breastfeedingStatusId: string;
-}
-
-const INITIAL_PROFILE: ProfileData = {
-  fullName: 'Deniz Yılmaz',
-  email: 'deniz.yilmaz@example.test',
-  dateOfBirth: '10.05.1994',
-  sexId: 'female',
-  pregnancyStatusId: 'no',
-  breastfeedingStatusId: 'no',
+const EMPTY_PERSONAL_INFORMATION: PersonalHealthInformation = {
+  fullName: '',
+  email: '',
+  dateOfBirth: '',
+  sexId: '',
+  pregnancyStatusId: '',
+  breastfeedingStatusId: '',
 };
 
 const CONDITION_OPTIONS: HealthRecord[] = [
@@ -70,10 +72,7 @@ const ALLERGY_OPTIONS: HealthRecord[] = [
   { id: 'allergy-corn-starch', name: 'Mısır nişastası', category: 'Yardımcı Madde' },
 ];
 
-const CONDITION_EXAMPLES = CONDITION_OPTIONS.slice(0, 2);
-const ALLERGY_EXAMPLES = ALLERGY_OPTIONS.filter(
-  (option) => option.id === 'allergy-penicillin' || option.id === 'allergy-lactose',
-);
+const ALLERGY_CATEGORIES: AllergyCategory[] = ['Etken Madde', 'Yardımcı Madde'];
 
 interface ChoiceOption {
   id: string;
@@ -91,60 +90,6 @@ const STATUS_OPTIONS: ChoiceOption[] = [
   { id: 'no', label: 'Hayır' },
   { id: 'unspecified', label: 'Belirtilmedi' },
 ];
-
-function parseDateOfBirth(dateOfBirth: string, today = new Date()): Date | null {
-  const dateMatch = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(dateOfBirth.trim());
-  if (!dateMatch) {
-    return null;
-  }
-
-  const day = Number(dateMatch[1]);
-  const month = Number(dateMatch[2]);
-  const year = Number(dateMatch[3]);
-  if (year < 1900 || year > today.getFullYear()) {
-    return null;
-  }
-
-  const birthDate = new Date(0);
-  birthDate.setHours(0, 0, 0, 0);
-  birthDate.setFullYear(year, month - 1, day);
-
-  const todayDate = new Date(today);
-  todayDate.setHours(0, 0, 0, 0);
-  if (
-    birthDate.getFullYear() !== year ||
-    birthDate.getMonth() !== month - 1 ||
-    birthDate.getDate() !== day ||
-    birthDate > todayDate
-  ) {
-    return null;
-  }
-
-  return birthDate;
-}
-
-function calculateAge(dateOfBirth: string, today = new Date()): number | null {
-  const birthDate = parseDateOfBirth(dateOfBirth, today);
-  if (!birthDate) {
-    return null;
-  }
-
-  const todayDate = new Date(today);
-  let age = todayDate.getFullYear() - birthDate.getFullYear();
-  if (
-    todayDate.getMonth() < birthDate.getMonth() ||
-    (todayDate.getMonth() === birthDate.getMonth() && todayDate.getDate() < birthDate.getDate())
-  ) {
-    age -= 1;
-  }
-  return age;
-}
-
-function formatDateOfBirth(date: Date): string {
-  const day = String(date.getDate()).padStart(2, '0');
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  return `${day}.${month}.${date.getFullYear()}`;
-}
 
 function RadioGroup({
   label,
@@ -177,6 +122,7 @@ function RadioGroup({
                 {isSelected && <View style={styles.radioInner} />}
               </View>
               <Text
+                numberOfLines={1}
                 style={[styles.choiceOptionText, isSelected && styles.choiceOptionTextSelected]}
               >
                 {option.label}
@@ -325,7 +271,7 @@ function RecordEditorModal({
                 <Text style={styles.modalDescription}>
                   {isCondition
                     ? 'Bir kronik rahatsızlık seçin.'
-                    : 'Etken madde veya yardımcı madde alerjilerinden birini seçin.'}
+                    : 'Etken Madde veya Yardımcı Madde alerjilerinden birini seçin.'}
                 </Text>
                 {isCondition ? (
                   <RadioGroup
@@ -336,20 +282,17 @@ function RecordEditorModal({
                   />
                 ) : (
                   <View style={styles.allergyOptionGroups}>
-                    {(['Etken Madde', 'Yardımcı Madde'] as const).map((category) => {
-                      const categoryOptions = ALLERGY_OPTIONS.filter(
-                        (option) => option.category === category,
-                      );
-                      return (
-                        <RadioGroup
-                          key={category}
-                          label={category}
-                          options={categoryOptions.map(({ id, name }) => ({ id, label: name }))}
-                          selectedId={editor.selectedId}
-                          onSelect={onSelect}
-                        />
-                      );
-                    })}
+                    {ALLERGY_CATEGORIES.map((category) => (
+                      <RadioGroup
+                        key={category}
+                        label={category}
+                        options={ALLERGY_OPTIONS.filter(
+                          (option) => option.category === category,
+                        ).map(({ id, name }) => ({ id, label: name }))}
+                        selectedId={editor.selectedId}
+                        onSelect={onSelect}
+                      />
+                    ))}
                   </View>
                 )}
               </>
@@ -371,12 +314,10 @@ function RecordEditorModal({
               accessibilityLabel={
                 editor.action === 'remove' ? 'Kaydı sil' : 'Değişiklikleri kaydet'
               }
-              disabled={editor.action !== 'remove' && !editor.selectedId}
               onPress={editor.action === 'remove' ? onDelete : onSave}
               style={({ pressed }) => [
                 styles.primaryButton,
                 editor.action === 'remove' && styles.removeButton,
-                editor.action !== 'remove' && !editor.selectedId && styles.buttonDisabled,
                 pressed && styles.pressed,
               ]}
             >
@@ -396,51 +337,76 @@ function RecordEditorModal({
 }
 
 export default function HealthProfileScreen() {
-  const { signOut } = useAuth();
+  const { healthProfile, isAuthenticated, sessionId } = useAuth();
+  if (!isAuthenticated || !healthProfile) {
+    return null;
+  }
+  return <HealthProfileForm key={sessionId} />;
+}
+
+function HealthProfileForm() {
+  const { signOut, healthProfile, updateHealthProfile } = useAuth();
   const isDesktop = useIsDesktop();
-  const [profile, setProfile] = useState(INITIAL_PROFILE);
-  const [profileDraft, setProfileDraft] = useState(INITIAL_PROFILE);
+  const [profileDraft, setProfileDraft] = useState<PersonalHealthInformation>(
+    () => healthProfile?.personalInformation ?? EMPTY_PERSONAL_INFORMATION,
+  );
   const [profileSaved, setProfileSaved] = useState(false);
-  const [conditions, setConditions] = useState(CONDITION_EXAMPLES);
-  const [allergies, setAllergies] = useState(ALLERGY_EXAMPLES);
+  const [profileErrors, setProfileErrors] = useState<PersonalHealthInformationErrors>({});
+  const [hasSubmittedProfile, setHasSubmittedProfile] = useState(false);
   const [editor, setEditor] = useState<RecordEditor | null>(null);
   const [isNativeDatePickerOpen, setNativeDatePickerOpen] = useState(false);
+  const [datePickerDraft, setDatePickerDraft] = useState<Date | null>(null);
+  const [webDateSelection, setWebDateSelection] = useState<{ start: number; end: number } | null>(
+    null,
+  );
+  const webDateSelectionRef = useRef({ start: 0, end: 0 });
 
+  if (!healthProfile) {
+    return null;
+  }
+
+  const profile = healthProfile.personalInformation;
   const age = calculateAge(profileDraft.dateOfBirth);
-  const profileHasChanges =
-    profile.fullName !== profileDraft.fullName ||
-    profile.email !== profileDraft.email ||
-    profile.dateOfBirth !== profileDraft.dateOfBirth ||
-    profile.sexId !== profileDraft.sexId ||
-    profile.pregnancyStatusId !== profileDraft.pregnancyStatusId ||
-    profile.breastfeedingStatusId !== profileDraft.breastfeedingStatusId;
+  const profileHasChanges = (Object.keys(profileDraft) as (keyof PersonalHealthInformation)[]).some(
+    (key) => profile[key] !== profileDraft[key],
+  );
 
-  const updateProfile = (key: keyof ProfileData, value: string) => {
-    setProfileDraft((current) => {
-      if (key === 'sexId') {
-        if (value === 'male') {
-          return {
-            ...current,
-            sexId: value,
-            pregnancyStatusId: '',
-            breastfeedingStatusId: '',
-          };
-        }
-        if (current.sexId === 'male') {
-          return {
-            ...current,
-            sexId: value,
-            pregnancyStatusId: 'unspecified',
-            breastfeedingStatusId: 'unspecified',
-          };
-        }
-      }
-      return { ...current, [key]: value };
-    });
+  const updateProfile = (key: keyof PersonalHealthInformation, value: string) => {
+    const updated = { ...profileDraft, [key]: value };
+    if (key === 'sexId' && value === 'male') {
+      updated.pregnancyStatusId = '';
+      updated.breastfeedingStatusId = '';
+    }
+    setProfileDraft(updated);
+    if (hasSubmittedProfile) {
+      setProfileErrors(validatePersonalHealthInformation(updated));
+    }
     setProfileSaved(false);
   };
 
+  const openNativeDatePicker = () => {
+    Keyboard.dismiss();
+    if (Platform.OS === 'ios') {
+      setDatePickerDraft(parseDateOfBirth(profileDraft.dateOfBirth) ?? new Date());
+    }
+    setNativeDatePickerOpen(true);
+  };
+
+  const applyNativeDatePickerDraft = () => {
+    if (datePickerDraft) {
+      updateProfile('dateOfBirth', formatDateOfBirth(datePickerDraft));
+    }
+    setDatePickerDraft(null);
+    setNativeDatePickerOpen(false);
+  };
+
+  const cancelNativeDatePickerDraft = () => {
+    setDatePickerDraft(null);
+    setNativeDatePickerOpen(false);
+  };
+
   const openRecordEditor = (nextEditor: RecordEditor) => {
+    Keyboard.dismiss();
     setEditor({
       ...nextEditor,
       selectedId: nextEditor.action === 'edit' ? nextEditor.record?.id : undefined,
@@ -453,40 +419,44 @@ export default function HealthProfileScreen() {
   };
 
   const handleEditorSave = () => {
-    if (!editor || editor.action === 'remove' || !editor.selectedId) {
+    if (!editor || editor.action === 'remove') {
       return;
     }
 
+    const recordKey = editor.kind === 'condition' ? 'conditions' : 'allergies';
     const options = editor.kind === 'condition' ? CONDITION_OPTIONS : ALLERGY_OPTIONS;
-    const selectedRecord = options.find((option) => option.id === editor.selectedId);
-    if (!selectedRecord) {
-      setEditor((current) =>
-        current ? { ...current, error: 'Listeden geçerli bir seçenek belirleyin.' } : current,
-      );
-      return;
-    }
-
-    const records = editor.kind === 'condition' ? conditions : allergies;
-    const isDuplicate = records.some(
-      (record) => record.id === selectedRecord.id && record.id !== editor.record?.id,
+    const records = healthProfile[recordKey];
+    const validation = validateHealthRecordSelection(
+      editor.selectedId,
+      options,
+      records,
+      editor.action === 'edit' ? editor.record?.id : undefined,
     );
-    if (isDuplicate) {
+    if (!validation.valid) {
+      setEditor((current) => (current ? { ...current, error: validation.message } : current));
+      return;
+    }
+
+    if (
+      editor.action === 'edit' &&
+      (!editor.record || !records.some((record) => record.id === editor.record?.id))
+    ) {
       setEditor((current) =>
-        current ? { ...current, error: 'Bu kayıt zaten listenizde bulunuyor.' } : current,
+        current ? { ...current, error: 'Düzenlenecek kayıt bulunamadı.' } : current,
       );
       return;
     }
 
-    const updateRecords = (current: HealthRecord[]) =>
-      editor.action === 'add'
-        ? [...current, selectedRecord]
-        : current.map((record) => (record.id === editor.record?.id ? selectedRecord : record));
-
-    if (editor.kind === 'condition') {
-      setConditions(updateRecords);
-    } else {
-      setAllergies(updateRecords);
-    }
+    const selectedRecord = validation.record;
+    updateHealthProfile((current) => ({
+      ...current,
+      [recordKey]:
+        editor.action === 'add'
+          ? [...current[recordKey], selectedRecord]
+          : current[recordKey].map((record) =>
+              record.id === editor.record?.id ? selectedRecord : record,
+            ),
+    }));
     setEditor(null);
   };
 
@@ -495,21 +465,40 @@ export default function HealthProfileScreen() {
       return;
     }
 
-    if (editor.kind === 'condition') {
-      setConditions((current) => current.filter((record) => record.id !== editor.record?.id));
-    } else {
-      setAllergies((current) => current.filter((record) => record.id !== editor.record?.id));
-    }
+    const recordKey = editor.kind === 'condition' ? 'conditions' : 'allergies';
+    updateHealthProfile((current) => ({
+      ...current,
+      [recordKey]: current[recordKey].filter((record) => record.id !== editor.record?.id),
+    }));
     setEditor(null);
   };
 
   const handleProfileSave = () => {
-    if (!profileHasChanges || age === null) {
+    cancelNativeDatePickerDraft();
+    setHasSubmittedProfile(true);
+    const errors = validatePersonalHealthInformation(profileDraft);
+    setProfileErrors(errors);
+    if (Object.keys(errors).length > 0 || !profileHasChanges) {
       return;
     }
 
-    setProfile(profileDraft);
+    const savedInformation = {
+      ...profileDraft,
+      fullName: profileDraft.fullName.trim(),
+      email: profileDraft.email.trim(),
+      dateOfBirth: profileDraft.dateOfBirth.trim(),
+    };
+    updateHealthProfile((current) => ({ ...current, personalInformation: savedInformation }));
+    setProfileDraft(savedInformation);
     setProfileSaved(true);
+  };
+
+  const handleProfileCancel = () => {
+    cancelNativeDatePickerDraft();
+    setProfileDraft(profile);
+    setProfileErrors({});
+    setHasSubmittedProfile(false);
+    setProfileSaved(false);
   };
 
   const handleLogout = () => {
@@ -519,213 +508,333 @@ export default function HealthProfileScreen() {
 
   return (
     <>
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-        <View style={styles.container}>
-          <ScreenHeader
-            title="Sağlık Profili"
-            subtitle="Kişisel bilgilerinizi, kronik rahatsızlıklarınızı ve alerjilerinizi görüntüleyin."
-          />
+      <KeyboardAvoidingView
+        behavior={
+          Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined
+        }
+        style={styles.keyboardAvoidingView}
+      >
+        <TouchableWithoutFeedback onPress={() => Keyboard.dismiss()} accessible={false}>
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            keyboardDismissMode={
+              Platform.OS === 'ios' ? 'interactive' : Platform.OS === 'android' ? 'on-drag' : 'none'
+            }
+            keyboardShouldPersistTaps="handled"
+          >
+            <View style={styles.container}>
+              <ScreenHeader
+                title="Sağlık Profili"
+                subtitle="Kişisel bilgilerinizi, kronik rahatsızlıklarınızı ve alerjilerinizi görüntüleyin."
+              />
 
-          <View style={styles.sectionCard}>
-            <View style={styles.sectionHeader}>
-              <View style={styles.sectionTitleGroup}>
-                <View style={styles.sectionIcon}>
-                  <Ionicons name="person-outline" size={20} color={Colors.primary} />
+              <View style={styles.sectionCard}>
+                <View style={styles.sectionHeader}>
+                  <View style={styles.sectionTitleGroup}>
+                    <View style={styles.sectionIcon}>
+                      <Ionicons name="person-outline" size={20} color={Colors.primary} />
+                    </View>
+                    <Text style={styles.sectionTitle}>Kişisel Bilgiler</Text>
+                  </View>
                 </View>
-                <Text style={styles.sectionTitle}>Kişisel Bilgiler</Text>
-              </View>
-              <View style={styles.exampleBadge}>
-                <Text style={styles.exampleBadgeText}>Örnek</Text>
-              </View>
-            </View>
 
-            <View style={styles.profileFields}>
-              <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>Ad Soyad</Text>
-                <TextInput
-                  accessibilityLabel="Ad Soyad"
-                  onChangeText={(value) => updateProfile('fullName', value)}
-                  placeholderTextColor={Colors.textMuted}
-                  style={styles.input}
-                  value={profileDraft.fullName}
-                />
-              </View>
-              <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>E-posta</Text>
-                <TextInput
-                  accessibilityLabel="E-posta"
-                  autoCapitalize="none"
-                  keyboardType="email-address"
-                  onChangeText={(value) => updateProfile('email', value)}
-                  placeholderTextColor={Colors.textMuted}
-                  style={styles.input}
-                  value={profileDraft.email}
-                />
-              </View>
-              <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>Doğum Tarihi</Text>
-                {Platform.OS === 'web' && (
-                  <TextInput
-                    accessibilityLabel="Doğum Tarihi"
-                    keyboardType="numbers-and-punctuation"
-                    onChangeText={(value) => updateProfile('dateOfBirth', value)}
-                    placeholder="GG.AA.YYYY"
-                    placeholderTextColor={Colors.textMuted}
-                    style={styles.input}
-                    value={profileDraft.dateOfBirth}
-                  />
-                )}
-                {Platform.OS === 'ios' && (
-                  <DateTimePicker
-                    accentColor={Colors.primary}
-                    display="compact"
-                    locale="tr_TR"
-                    maximumDate={new Date()}
-                    minimumDate={new Date(1900, 0, 1)}
-                    mode="date"
-                    onValueChange={(_event, date) =>
-                      updateProfile('dateOfBirth', formatDateOfBirth(date))
-                    }
-                    style={styles.nativeDatePicker}
-                    value={parseDateOfBirth(profileDraft.dateOfBirth) ?? new Date()}
-                  />
-                )}
-                {Platform.OS === 'android' && (
-                  <>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Doğum Tarihi seç"
-                      accessibilityHint="Takvim açılır."
-                      onPress={() => setNativeDatePickerOpen(true)}
-                      style={({ pressed }) => [
-                        styles.input,
-                        styles.datePickerButton,
-                        pressed && styles.pressed,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.datePickerText,
-                          !profileDraft.dateOfBirth && styles.datePickerPlaceholder,
-                        ]}
-                      >
-                        {profileDraft.dateOfBirth || 'GG.AA.YYYY'}
+                <View style={styles.profileFields}>
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.fieldLabel}>Ad Soyad</Text>
+                    <TextInput
+                      accessibilityLabel="Ad Soyad"
+                      onChangeText={(value) => updateProfile('fullName', value)}
+                      placeholderTextColor={Colors.textMuted}
+                      style={[styles.input, profileErrors.fullName && styles.inputError]}
+                      value={profileDraft.fullName}
+                    />
+                    {profileErrors.fullName && (
+                      <Text accessibilityRole="alert" style={styles.errorText}>
+                        {profileErrors.fullName}
                       </Text>
-                      <Ionicons name="calendar-outline" size={18} color={Colors.textSecondary} />
-                    </Pressable>
-                    {isNativeDatePickerOpen && (
-                      <DateTimePicker
-                        display="default"
-                        maximumDate={new Date()}
-                        minimumDate={new Date(1900, 0, 1)}
-                        mode="date"
-                        negativeButton={{ label: 'Vazgeç' }}
-                        onDismiss={() => setNativeDatePickerOpen(false)}
-                        onValueChange={(_event, date) => {
-                          updateProfile('dateOfBirth', formatDateOfBirth(date));
-                          setNativeDatePickerOpen(false);
+                    )}
+                  </View>
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.fieldLabel}>E-posta</Text>
+                    <TextInput
+                      accessibilityLabel="E-posta"
+                      autoCapitalize="none"
+                      keyboardType="email-address"
+                      onChangeText={(value) => updateProfile('email', value)}
+                      placeholderTextColor={Colors.textMuted}
+                      style={[styles.input, profileErrors.email && styles.inputError]}
+                      value={profileDraft.email}
+                    />
+                    {profileErrors.email && (
+                      <Text accessibilityRole="alert" style={styles.errorText}>
+                        {profileErrors.email}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.fieldLabel}>Doğum Tarihi</Text>
+                    {Platform.OS === 'web' && (
+                      <TextInput
+                        accessibilityLabel="Doğum Tarihi"
+                        keyboardType="numbers-and-punctuation"
+                        onChangeText={(input) => {
+                          const formatted = formatDateOfBirthInput(
+                            input,
+                            profileDraft.dateOfBirth,
+                            webDateSelectionRef.current.start,
+                          );
+                          const selection = {
+                            start: formatted.selectionStart,
+                            end: formatted.selectionStart,
+                          };
+                          webDateSelectionRef.current = selection;
+                          setWebDateSelection(selection);
+                          updateProfile('dateOfBirth', formatted.value);
                         }}
-                        positiveButton={{ label: 'Tamam' }}
-                        presentation="dialog"
-                        value={parseDateOfBirth(profileDraft.dateOfBirth) ?? new Date()}
+                        onSelectionChange={({ nativeEvent }) => {
+                          if (Platform.OS === 'web') {
+                            webDateSelectionRef.current = nativeEvent.selection;
+                            setWebDateSelection(nativeEvent.selection);
+                          }
+                        }}
+                        placeholder="GG.AA.YYYY"
+                        placeholderTextColor={Colors.textMuted}
+                        selection={
+                          Platform.OS === 'web' ? (webDateSelection ?? undefined) : undefined
+                        }
+                        style={[styles.input, profileErrors.dateOfBirth && styles.inputError]}
+                        value={profileDraft.dateOfBirth}
                       />
                     )}
-                  </>
+                    {Platform.OS === 'ios' && (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Doğum Tarihi seç"
+                        accessibilityHint="Takvim açılır."
+                        onPress={openNativeDatePicker}
+                        style={({ pressed }) => [
+                          styles.input,
+                          styles.datePickerButton,
+                          profileErrors.dateOfBirth && styles.inputError,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.datePickerText,
+                            !profileDraft.dateOfBirth && styles.datePickerPlaceholder,
+                          ]}
+                        >
+                          {profileDraft.dateOfBirth || 'GG.AA.YYYY'}
+                        </Text>
+                        <Ionicons name="calendar-outline" size={18} color={Colors.textSecondary} />
+                      </Pressable>
+                    )}
+                    {Platform.OS === 'android' && (
+                      <>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Doğum Tarihi seç"
+                          accessibilityHint="Takvim açılır."
+                          onPress={openNativeDatePicker}
+                          style={({ pressed }) => [
+                            styles.input,
+                            styles.datePickerButton,
+                            profileErrors.dateOfBirth && styles.inputError,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.datePickerText,
+                              !profileDraft.dateOfBirth && styles.datePickerPlaceholder,
+                            ]}
+                          >
+                            {profileDraft.dateOfBirth || 'GG.AA.YYYY'}
+                          </Text>
+                          <Ionicons
+                            name="calendar-outline"
+                            size={18}
+                            color={Colors.textSecondary}
+                          />
+                        </Pressable>
+                        {isNativeDatePickerOpen && (
+                          <DateTimePicker
+                            display="default"
+                            maximumDate={new Date()}
+                            minimumDate={new Date(1900, 0, 1)}
+                            mode="date"
+                            negativeButton={{ label: 'Vazgeç' }}
+                            onDismiss={() => setNativeDatePickerOpen(false)}
+                            onValueChange={(_event, date) => {
+                              updateProfile('dateOfBirth', formatDateOfBirth(date));
+                              setNativeDatePickerOpen(false);
+                            }}
+                            positiveButton={{ label: 'Tamam' }}
+                            presentation="dialog"
+                            value={parseDateOfBirth(profileDraft.dateOfBirth) ?? new Date()}
+                          />
+                        )}
+                      </>
+                    )}
+                    {profileErrors.dateOfBirth && (
+                      <Text accessibilityRole="alert" style={styles.errorText}>
+                        {profileErrors.dateOfBirth}
+                      </Text>
+                    )}
+                    {age !== null && <Text style={styles.calculatedAgeText}>Yaş: {age}</Text>}
+                  </View>
+                </View>
+                <View
+                  style={[
+                    styles.selectionGroups,
+                    isDesktop ? styles.selectionGroupsDesktop : styles.selectionGroupsMobile,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.selectionGroup,
+                      isDesktop ? styles.selectionGroupDesktop : styles.selectionGroupMobile,
+                    ]}
+                  >
+                    <RadioGroup
+                      label="Cinsiyet"
+                      options={SEX_OPTIONS}
+                      selectedId={profileDraft.sexId}
+                      onSelect={(value) => updateProfile('sexId', value)}
+                    />
+                    {profileErrors.sexId && (
+                      <Text accessibilityRole="alert" style={styles.errorText}>
+                        {profileErrors.sexId}
+                      </Text>
+                    )}
+                  </View>
+                  {profileDraft.sexId !== 'male' && (
+                    <>
+                      <View
+                        style={[
+                          styles.selectionGroup,
+                          isDesktop ? styles.selectionGroupDesktop : styles.selectionGroupMobile,
+                        ]}
+                      >
+                        <RadioGroup
+                          label="Gebelik Durumu"
+                          options={STATUS_OPTIONS}
+                          selectedId={profileDraft.pregnancyStatusId}
+                          onSelect={(value) => updateProfile('pregnancyStatusId', value)}
+                        />
+                        {profileErrors.pregnancyStatusId && (
+                          <Text accessibilityRole="alert" style={styles.errorText}>
+                            {profileErrors.pregnancyStatusId}
+                          </Text>
+                        )}
+                      </View>
+                      <View
+                        style={[
+                          styles.selectionGroup,
+                          isDesktop ? styles.selectionGroupDesktop : styles.selectionGroupMobile,
+                        ]}
+                      >
+                        <RadioGroup
+                          label="Emzirme Durumu"
+                          options={STATUS_OPTIONS}
+                          selectedId={profileDraft.breastfeedingStatusId}
+                          onSelect={(value) => updateProfile('breastfeedingStatusId', value)}
+                        />
+                        {profileErrors.breastfeedingStatusId && (
+                          <Text accessibilityRole="alert" style={styles.errorText}>
+                            {profileErrors.breastfeedingStatusId}
+                          </Text>
+                        )}
+                      </View>
+                    </>
+                  )}
+                  {isDesktop && profileDraft.sexId === 'male' && (
+                    <>
+                      <View
+                        accessible={false}
+                        pointerEvents="none"
+                        style={[styles.selectionGroup, styles.selectionGroupDesktop]}
+                      />
+                      <View
+                        accessible={false}
+                        pointerEvents="none"
+                        style={[styles.selectionGroup, styles.selectionGroupDesktop]}
+                      />
+                    </>
+                  )}
+                </View>
+                <Text style={styles.helperText}>
+                  Sağlık profilinizde yaptığınız değişiklikler geçicidir ve sunucuya kaydedilmez.
+                  Oturumunuz sona erdiğinde bu bilgiler silinir.
+                </Text>
+                <Text style={styles.helperText}>Yaş, doğum tarihinden otomatik hesaplanır.</Text>
+                {profileSaved && (
+                  <Text accessibilityLiveRegion="polite" style={styles.successText}>
+                    Bilgiler bu oturum için kaydedildi.
+                  </Text>
                 )}
-                {age !== null && <Text style={styles.calculatedAgeText}>Yaş: {age}</Text>}
+                <View style={styles.profileActions}>
+                  {profileHasChanges && (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Değişiklikleri iptal et"
+                      onPress={handleProfileCancel}
+                      style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.secondaryButtonText}>Vazgeç</Text>
+                    </Pressable>
+                  )}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Kişisel bilgileri kaydet"
+                    onPress={handleProfileSave}
+                    style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.primaryButtonText}>Kaydet</Text>
+                  </Pressable>
+                </View>
               </View>
-            </View>
-            <View style={styles.selectionGroups}>
-              <RadioGroup
-                label="Cinsiyet"
-                options={SEX_OPTIONS}
-                selectedId={profileDraft.sexId}
-                onSelect={(value) => updateProfile('sexId', value)}
-              />
-              {profileDraft.sexId !== 'male' && (
-                <>
-                  <RadioGroup
-                    label="Gebelik Durumu"
-                    options={STATUS_OPTIONS}
-                    selectedId={profileDraft.pregnancyStatusId}
-                    onSelect={(value) => updateProfile('pregnancyStatusId', value)}
-                  />
-                  <RadioGroup
-                    label="Emzirme Durumu"
-                    options={STATUS_OPTIONS}
-                    selectedId={profileDraft.breastfeedingStatusId}
-                    onSelect={(value) => updateProfile('breastfeedingStatusId', value)}
-                  />
-                </>
+
+              <View style={[styles.recordsRow, isDesktop && styles.recordsRowDesktop]}>
+                <HealthRecordsSection
+                  kind="condition"
+                  title="Kronik Rahatsızlıklar"
+                  icon="pulse-outline"
+                  records={healthProfile.conditions}
+                  emptyMessage="Henüz kronik rahatsızlık eklenmemiş."
+                  onAction={openRecordEditor}
+                />
+                <HealthRecordsSection
+                  kind="allergy"
+                  title="Alerjiler"
+                  icon="warning-outline"
+                  records={healthProfile.allergies}
+                  emptyMessage="Henüz alerji eklenmemiş."
+                  onAction={openRecordEditor}
+                />
+              </View>
+
+              <Text style={styles.disclaimer}>
+                Bu bilgiler yalnızca geçerli oturum süresince bellekte tutulur ve sunucuya
+                gönderilmez.
+              </Text>
+
+              {!isDesktop && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Çıkış Yap"
+                  onPress={handleLogout}
+                  style={({ pressed }) => [styles.logoutButton, pressed && styles.pressed]}
+                >
+                  <Ionicons name="log-out-outline" size={20} color={Colors.danger} />
+                  <Text style={styles.logoutButtonText}>Çıkış Yap</Text>
+                </Pressable>
               )}
             </View>
-            <Text style={styles.helperText}>
-              Yaş, doğum tarihinden otomatik hesaplanır. Bilgiler uygulama açıkken geçici olarak
-              bellekte tutulur.
-            </Text>
-            {age === null && (
-              <Text accessibilityLiveRegion="polite" style={styles.errorText}>
-                Geçerli bir doğum tarihi girin (GG.AA.YYYY).
-              </Text>
-            )}
-            {profileSaved && (
-              <Text accessibilityLiveRegion="polite" style={styles.successText}>
-                Bilgiler bu oturum için kaydedildi.
-              </Text>
-            )}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Kişisel bilgileri kaydet"
-              accessibilityState={{ disabled: !profileHasChanges || age === null }}
-              disabled={!profileHasChanges || age === null}
-              onPress={handleProfileSave}
-              style={({ pressed }) => [
-                styles.primaryButton,
-                (!profileHasChanges || age === null) && styles.buttonDisabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={styles.primaryButtonText}>Kaydet</Text>
-            </Pressable>
-          </View>
-
-          <View style={[styles.recordsRow, isDesktop && styles.recordsRowDesktop]}>
-            <HealthRecordsSection
-              kind="condition"
-              title="Kronik Rahatsızlıklar"
-              icon="pulse-outline"
-              records={conditions}
-              emptyMessage="Henüz kronik rahatsızlık eklenmemiş."
-              onAction={openRecordEditor}
-            />
-            <HealthRecordsSection
-              kind="allergy"
-              title="Alerjiler"
-              icon="warning-outline"
-              records={allergies}
-              emptyMessage="Henüz alerji eklenmemiş."
-              onAction={openRecordEditor}
-            />
-          </View>
-
-          <Text style={styles.disclaimer}>
-            Rahatsızlık ve alerji kayıtları yalnızca arayüzü göstermek için kullanılan örnek
-            verilerdir.
-          </Text>
-
-          {!isDesktop && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Çıkış Yap"
-              onPress={handleLogout}
-              style={({ pressed }) => [styles.logoutButton, pressed && styles.pressed]}
-            >
-              <Ionicons name="log-out-outline" size={20} color={Colors.danger} />
-              <Text style={styles.logoutButtonText}>Çıkış Yap</Text>
-            </Pressable>
-          )}
-        </View>
-      </ScrollView>
+          </ScrollView>
+        </TouchableWithoutFeedback>
+      </KeyboardAvoidingView>
 
       <RecordEditorModal
         editor={editor}
@@ -734,11 +843,69 @@ export default function HealthProfileScreen() {
         onSave={handleEditorSave}
         onDelete={handleEditorDelete}
       />
+
+      {Platform.OS === 'ios' && (
+        <Modal
+          animationType="fade"
+          onRequestClose={cancelNativeDatePickerDraft}
+          transparent
+          visible={isNativeDatePickerOpen}
+        >
+          <SafeAreaView style={styles.datePickerModalBackdrop}>
+            <View style={[styles.modalCard, styles.datePickerModalCard]}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>Doğum Tarihi</Text>
+              </View>
+              <DateTimePicker
+                accentColor={Colors.primary}
+                display="spinner"
+                locale="tr_TR"
+                maximumDate={new Date()}
+                minimumDate={new Date(1900, 0, 1)}
+                mode="date"
+                onValueChange={(_event, date) => setDatePickerDraft(date)}
+                style={styles.iosDatePicker}
+                themeVariant="light"
+                value={datePickerDraft ?? new Date()}
+              />
+              <View style={styles.datePickerActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Vazgeç"
+                  onPress={cancelNativeDatePickerDraft}
+                  style={({ pressed }) => [
+                    styles.secondaryButton,
+                    styles.datePickerActionButton,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.secondaryButtonText}>Vazgeç</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Tarihi Kullan"
+                  onPress={applyNativeDatePickerDraft}
+                  style={({ pressed }) => [
+                    styles.primaryButton,
+                    styles.datePickerActionButton,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={styles.primaryButtonText}>Tarihi Kullan</Text>
+                </Pressable>
+              </View>
+            </View>
+          </SafeAreaView>
+        </Modal>
+      )}
     </>
   );
 }
 
 const styles = StyleSheet.create({
+  keyboardAvoidingView: {
+    flex: 1,
+  },
   scrollContent: {
     padding: 20,
     paddingBottom: 32,
@@ -784,17 +951,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: Colors.text,
   },
-  exampleBadge: {
-    backgroundColor: Colors.primarySoft,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  exampleBadgeText: {
-    fontSize: FontSizes.xs,
-    fontWeight: '600',
-    color: Colors.primary,
-  },
   profileFields: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -806,13 +962,28 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   selectionGroups: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 12,
   },
+  selectionGroupsDesktop: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  selectionGroupsMobile: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
+  selectionGroup: {
+    gap: 6,
+  },
+  selectionGroupDesktop: {
+    flexGrow: 1,
+    flexBasis: 0,
+    minWidth: 0,
+  },
+  selectionGroupMobile: {
+    width: '100%',
+  },
   choiceGroup: {
-    flex: 1,
-    minWidth: 220,
     gap: 8,
     borderWidth: 1,
     borderColor: Colors.border,
@@ -820,11 +991,13 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   choiceOptions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexDirection: 'column',
+    alignItems: 'stretch',
     gap: 6,
   },
   choiceOption: {
+    width: '100%',
+    minHeight: 36,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -839,6 +1012,7 @@ const styles = StyleSheet.create({
     borderColor: Colors.primary,
   },
   choiceOptionText: {
+    flex: 1,
     fontSize: FontSizes.xs,
     color: Colors.textSecondary,
   },
@@ -873,10 +1047,6 @@ const styles = StyleSheet.create({
     fontSize: FontSizes.xs,
     color: Colors.textSecondary,
   },
-  nativeDatePicker: {
-    minHeight: 44,
-    alignSelf: 'flex-start',
-  },
   input: {
     minHeight: 44,
     borderWidth: 1,
@@ -887,6 +1057,9 @@ const styles = StyleSheet.create({
     fontSize: FontSizes.sm,
     color: Colors.text,
     backgroundColor: Colors.surface,
+  },
+  inputError: {
+    borderColor: Colors.danger,
   },
   datePickerButton: {
     flexDirection: 'row',
@@ -904,6 +1077,34 @@ const styles = StyleSheet.create({
     fontSize: FontSizes.xs,
     color: Colors.textSecondary,
     lineHeight: 18,
+  },
+  datePickerActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  datePickerModalBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    padding: 16,
+    backgroundColor: 'rgba(15, 23, 42, 0.4)',
+  },
+  datePickerModalCard: {
+    maxWidth: 400,
+    alignSelf: 'center',
+  },
+  iosDatePicker: {
+    width: '100%',
+    height: 220,
+  },
+  datePickerActionButton: {
+    flex: 1,
+    paddingHorizontal: 8,
+  },
+  profileActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: 10,
   },
   addButton: {
     flexDirection: 'row',
