@@ -1,0 +1,9 @@
+{
+  "name": "speech-eval",
+  "private": true,
+  "description": "P-19a spike: scoring and Azure runner for Turkish speech recognition. Not part of the app.",
+  "type": "module",
+  "dependencies": {
+    "microsoft-cognitiveservices-speech-sdk": "^1.53.0"
+  }
+}
