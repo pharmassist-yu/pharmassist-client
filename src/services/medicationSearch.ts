@@ -1,5 +1,9 @@
-import { ApiError } from '@/services/api';
-import { toSearchableText } from '@/services/medicationSearchValidation';
+import { ApiError, apiRequest } from '@/services/api';
+import {
+  MAX_SEARCH_QUERY_LENGTH,
+  MIN_SEARCH_LETTER_COUNT,
+  validateMedicationSearchQuery,
+} from '@/services/medicationSearchValidation';
 
 export type MedicationSearchFilter = 'name' | 'activeIngredient';
 export type MedicationSortOption = 'relevance' | 'nameAsc' | 'nameDesc';
@@ -38,15 +42,13 @@ export interface MedicationSearchResult {
   sortBy: MedicationSortOption;
 }
 
-export const MOCK_SEARCH_ERROR_QUERY = 'hata';
-export const MOCK_DETAILS_ERROR_QUERY = 'detayhata';
-
 export const QUICK_SEARCH_EXAMPLES: Record<MedicationSearchFilter, readonly string[]> = {
   name: ['Parol', 'Augmentin', 'Pedifen', 'Arveles', 'Abilify'],
   activeIngredient: ['Parasetamol', 'İbuprofen', 'Amoksisilin', 'Aripiprazol', 'Salbutamol'],
 };
 
-const MOCK_LATENCY_MS = 380;
+const MEDICATION_SEARCH_ENDPOINT = '/api/medications/search';
+const MEDICATION_SEARCH_TIMEOUT_MS = 10000;
 
 export class SearchAbortedError extends Error {
   constructor() {
@@ -55,321 +57,371 @@ export class SearchAbortedError extends Error {
   }
 }
 
-const MOCK_MEDICATIONS: readonly MedicationSearchItem[] = [
-  {
-    id: 'med-parol-500-tablet',
-    name: 'PAROL 500 mg Tablet',
-    activeIngredients: ['Parasetamol'],
-    strength: '500 mg',
-    pharmaceuticalForm: 'Tablet',
-    summary: 'Hafif ve orta şiddetli ağrılar ile ateşin semptomatik tedavisinde kullanılır.',
-    tags: [
-      { label: 'Ağrı Kesici', tone: 'primary', icon: 'pill' },
-      { label: 'Ateş Düşürücü', tone: 'success', icon: 'thermometer' },
-    ],
-  },
-  {
-    id: 'med-parol-120-susp',
-    name: 'PAROL 120 mg/5 mL Oral Süspansiyon',
-    activeIngredients: ['Parasetamol'],
-    strength: '120 mg / 5 mL',
-    pharmaceuticalForm: 'Oral Süspansiyon',
-    summary: 'Çocuklarda hafif ve orta şiddetli ağrı ve ateşin giderilmesinde kullanılır.',
-    tags: [
-      { label: 'Ağrı Kesici', tone: 'primary', icon: 'pill' },
-      { label: 'Ateş Düşürücü', tone: 'success', icon: 'thermometer' },
-    ],
-  },
-  {
-    id: 'med-parol-plus-tablet',
-    name: 'PAROL PLUS 250/150/50 mg Tablet',
-    activeIngredients: ['Parasetamol', 'Propifenazon', 'Kafein'],
-    strength: '250 mg / 150 mg / 50 mg',
-    pharmaceuticalForm: 'Tablet',
-    summary: 'Baş ağrısı, diş ağrısı ve kas ağrılarının semptomatik tedavisinde kullanılır.',
-    tags: [
-      { label: 'Ağrı Kesici', tone: 'primary', icon: 'pill' },
-      { label: 'Ateş Düşürücü', tone: 'success', icon: 'thermometer' },
-    ],
-  },
-  {
-    id: 'med-augmentin-500-125',
-    name: 'AUGMENTİN-BID 500/125 mg Film Kaplı Tablet',
-    activeIngredients: ['Amoksisilin', 'Klavulanik Asit'],
-    strength: '500 mg / 125 mg',
-    pharmaceuticalForm: 'Film Kaplı Tablet',
-    summary:
-      'Duyarlı bakterilerin neden olduğu enfeksiyonların tedavisinde kullanılan antibiyotik.',
-    tags: [
-      { label: 'Antibiyotik', tone: 'primary', icon: 'shield-outline' },
-      { label: 'Enfeksiyon Tedavisi', tone: 'neutral', icon: 'pill' },
-    ],
-  },
-  {
-    id: 'med-augmentin-875-125',
-    name: 'AUGMENTİN-BID 875/125 mg Film Kaplı Tablet',
-    activeIngredients: ['Amoksisilin', 'Klavulanik Asit'],
-    strength: '875 mg / 125 mg',
-    pharmaceuticalForm: 'Film Kaplı Tablet',
-    summary:
-      'Yetişkinlerde bakteriyel enfeksiyonların tedavisinde kullanılan geniş spektrumlu antibiyotik.',
-    tags: [
-      { label: 'Antibiyotik', tone: 'primary', icon: 'shield-outline' },
-      { label: 'Enfeksiyon Tedavisi', tone: 'neutral', icon: 'pill' },
-    ],
-  },
-  {
-    id: 'med-augmentin-400-57-susp',
-    name: 'AUGMENTİN-BID 400/57 mg/5 mL Süspansiyon İçin Kuru Toz',
-    activeIngredients: ['Amoksisilin', 'Klavulanik Asit'],
-    strength: '400 mg / 57 mg (5 mL)',
-    pharmaceuticalForm: 'Süspansiyon İçin Kuru Toz',
-    summary: 'Pediatrik bakteriyel enfeksiyonların tedavisinde oral süspansiyon olarak kullanılır.',
-    tags: [
-      { label: 'Antibiyotik', tone: 'primary', icon: 'shield-outline' },
-      { label: 'Pediatrik', tone: 'success', icon: 'water-outline' },
-    ],
-  },
-  {
-    id: 'med-pedifen-100-syrup',
-    name: 'PEDİFEN 100 mg/5 mL Pediatrik Şurup',
-    activeIngredients: ['İbuprofen'],
-    strength: '100 mg / 5 mL',
-    pharmaceuticalForm: 'Şurup',
-    summary: 'Çocuklarda ateş düşürücü, ağrı kesici ve iltihap giderici olarak kullanılır.',
-    tags: [
-      { label: 'Ağrı Kesici', tone: 'primary', icon: 'pill' },
-      { label: 'Ateş Düşürücü', tone: 'success', icon: 'thermometer' },
-    ],
-  },
-  {
-    id: 'med-nurofen-400-tablet',
-    name: 'NUROFEN 400 mg Kaplı Tablet',
-    activeIngredients: ['İbuprofen'],
-    strength: '400 mg',
-    pharmaceuticalForm: 'Kaplı Tablet',
-    summary: 'Ağrı, iltihap ve ateşin azaltılmasında kullanılan non-steroid antiinflamatuvar ilaç.',
-    tags: [
-      { label: 'Ağrı Kesici', tone: 'primary', icon: 'pill' },
-      { label: 'İltihap Giderici', tone: 'neutral', icon: 'water-outline' },
-    ],
-  },
-  {
-    id: 'med-arveles-25-tablet',
-    name: 'ARVELES 25 mg Film Kaplı Tablet',
-    activeIngredients: ['Deksketoprofen'],
-    strength: '25 mg',
-    pharmaceuticalForm: 'Film Kaplı Tablet',
-    summary:
-      'Kas-iskelet ağrıları, adet sancısı ve diş ağrısının kısa süreli tedavisinde kullanılır.',
-    tags: [
-      { label: 'Ağrı Kesici', tone: 'primary', icon: 'pill' },
-      { label: 'İltihap Giderici', tone: 'neutral', icon: 'water-outline' },
-    ],
-  },
-  {
-    id: 'med-majezik-100-tablet',
-    name: 'MAJEZİK 100 mg Film Kaplı Tablet',
-    activeIngredients: ['Flurbiprofen'],
-    strength: '100 mg',
-    pharmaceuticalForm: 'Film Kaplı Tablet',
-    summary: 'Eklem ve kas ağrıları ile iltihabi durumların semptomatik tedavisinde kullanılır.',
-    tags: [
-      { label: 'Ağrı Kesici', tone: 'primary', icon: 'pill' },
-      { label: 'İltihap Giderici', tone: 'neutral', icon: 'water-outline' },
-    ],
-  },
-  {
-    id: 'med-abilify-5-tablet',
-    name: 'ABILIFY 5 mg Tablet',
-    activeIngredients: ['Aripiprazol'],
-    strength: '5 mg',
-    pharmaceuticalForm: 'Tablet',
-    summary: 'Psikiyatrik durumların tedavisinde hekim kontrolünde kullanılan atipik antipsikotik.',
-    tags: [{ label: 'Sinir Sistemi', tone: 'neutral', icon: 'shield-outline' }],
-  },
-  {
-    id: 'med-abilify-10-tablet',
-    name: 'ABILIFY 10 mg Tablet',
-    activeIngredients: ['Aripiprazol'],
-    strength: '10 mg',
-    pharmaceuticalForm: 'Tablet',
-    summary: 'Psikiyatrik durumların tedavisinde hekim kontrolünde kullanılan atipik antipsikotik.',
-    tags: [{ label: 'Sinir Sistemi', tone: 'neutral', icon: 'shield-outline' }],
-  },
-  {
-    id: 'med-klacid-500-tablet',
-    name: 'KLACİD 500 mg Film Kaplı Tablet',
-    activeIngredients: ['Klaritromisin'],
-    strength: '500 mg',
-    pharmaceuticalForm: 'Film Kaplı Tablet',
-    summary: 'Solunum yolu ve yumuşak doku enfeksiyonlarında kullanılan makrolid antibiyotik.',
-    tags: [
-      { label: 'Antibiyotik', tone: 'primary', icon: 'shield-outline' },
-      { label: 'Solunum Yolu', tone: 'neutral', icon: 'water-outline' },
-    ],
-  },
-  {
-    id: 'med-ventolin-100-inhaler',
-    name: 'VENTOLİN 100 mcg İnhalasyon Aerosolu',
-    activeIngredients: ['Salbutamol'],
-    strength: '100 mcg / doz',
-    pharmaceuticalForm: 'İnhalasyon Aerosolu',
-    summary: 'Astım ve bronkospazm belirtilerinin hızlı giderilmesinde kullanılan bronkodilatör.',
-    tags: [
-      { label: 'Solunum Yolu', tone: 'primary', icon: 'water-outline' },
-      { label: 'Bronkodilatör', tone: 'success', icon: 'shield-outline' },
-    ],
-  },
-  {
-    id: 'med-coraspin-100-tablet',
-    name: 'CORASPİN 100 mg Enterik Kaplı Tablet',
-    activeIngredients: ['Asetilsalisilik Asit'],
-    strength: '100 mg',
-    pharmaceuticalForm: 'Enterik Kaplı Tablet',
-    summary: 'Kardiyovasküler koruma amaçlı hekim kontrolünde kullanılan düşük doz antitrombotik.',
-    tags: [{ label: 'Kalp Koruması', tone: 'primary', icon: 'heart-outline' }],
-  },
-  {
-    id: 'med-becozyme-c-forte',
-    name: 'BECOZYME-C FORTE Lak Tablet',
-    activeIngredients: ['B Vitamini Kompleksi', 'Askorbik Asit'],
-    pharmaceuticalForm: 'Lak Tablet',
-    summary: 'B grubu vitaminler ve C vitamini desteğinde kullanılan kombinasyon preparat.',
-    tags: [{ label: 'Vitamin Desteği', tone: 'success', icon: 'leaf' }],
-  },
-];
+export class MedicationSearchValidationError extends Error {
+  readonly userMessage: string;
 
-function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new SearchAbortedError());
-      return;
+  constructor(userMessage: string) {
+    super(userMessage);
+    this.name = 'MedicationSearchValidationError';
+    this.userMessage = userMessage;
+  }
+}
+
+type UnknownRecord = Record<string, unknown>;
+
+interface BackendSearchErrorPayload {
+  code?: string;
+  reason?: string;
+}
+
+function isPlainObject(value: unknown): value is UnknownRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readNonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function readIdentifier(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+}
+
+function readNonNegativeInteger(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0) {
+    return value;
+  }
+  return undefined;
+}
+
+function parseFilterValue(value: unknown): MedicationSearchFilter | undefined {
+  if (value === 'name' || value === 'activeIngredient') {
+    return value;
+  }
+  return undefined;
+}
+
+function parseSortValue(value: unknown): MedicationSortOption | undefined {
+  if (value === 'relevance' || value === 'nameAsc' || value === 'nameDesc') {
+    return value;
+  }
+  return undefined;
+}
+
+function normalizeActiveIngredients(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  const ingredients: string[] = [];
+  for (const entry of raw) {
+    const name = readNonEmptyString(entry);
+    if (name) {
+      ingredients.push(name);
+    }
+  }
+  return ingredients;
+}
+
+function mapRawMedicationItem(raw: unknown): MedicationSearchItem | null {
+  if (!isPlainObject(raw)) {
+    return null;
+  }
+
+  const id = readIdentifier(raw.id);
+  const name = readNonEmptyString(raw.name);
+
+  if (!id || !name) {
+    return null;
+  }
+
+  const activeIngredients = normalizeActiveIngredients(raw.activeIngredients);
+  const strength = readNonEmptyString(raw.strength);
+  const pharmaceuticalForm = readNonEmptyString(raw.pharmaceuticalForm);
+
+  return {
+    id,
+    name,
+    activeIngredients,
+    ...(strength ? { strength } : {}),
+    ...(pharmaceuticalForm ? { pharmaceuticalForm } : {}),
+  };
+}
+
+function parseMedicationSearchResponse(
+  rawData: unknown,
+  fallback: {
+    query: string;
+    filter: MedicationSearchFilter;
+    sortBy: MedicationSortOption;
+  },
+): MedicationSearchResult {
+  if (!isPlainObject(rawData) || !Array.isArray(rawData.items)) {
+    throw new ApiError('Unexpected medication search response payload.', {
+      code: 'INVALID_RESPONSE',
+      userMessage: 'Arama sonuçları işlenirken bir sorun oluştu. Lütfen tekrar deneyin.',
+    });
+  }
+
+  const seenIds = new Set<string>();
+  const normalizedItems: MedicationSearchItem[] = [];
+
+  for (const entry of rawData.items) {
+    const mapped = mapRawMedicationItem(entry);
+    if (!mapped || seenIds.has(mapped.id)) {
+      continue;
+    }
+    seenIds.add(mapped.id);
+    normalizedItems.push(mapped);
+  }
+
+  // Prevent silently masking a schema mismatch as an empty result set.
+  if (rawData.items.length > 0 && normalizedItems.length === 0) {
+    throw new ApiError('Backend returned medication records that could not be parsed.', {
+      code: 'INVALID_RESPONSE',
+      userMessage: 'Arama sonuçları beklenen biçimde alınamadı. Lütfen daha sonra tekrar deneyin.',
+    });
+  }
+
+  const declaredTotal = readNonNegativeInteger(rawData.totalCount);
+  const totalCount =
+    declaredTotal !== undefined && declaredTotal >= normalizedItems.length
+      ? declaredTotal
+      : normalizedItems.length;
+
+  return {
+    items: normalizedItems,
+    totalCount,
+    query: readNonEmptyString(rawData.query) ?? fallback.query,
+    filter: parseFilterValue(rawData.filter) ?? fallback.filter,
+    sortBy: parseSortValue(rawData.sortBy) ?? fallback.sortBy,
+  };
+}
+
+function buildSearchEndpointPath(
+  query: string,
+  filter: MedicationSearchFilter,
+  sortBy: MedicationSortOption,
+): string {
+  const params = new URLSearchParams();
+  params.set('query', query);
+  params.set('filter', filter);
+  params.set('sortBy', sortBy);
+
+  return `${MEDICATION_SEARCH_ENDPOINT}?${params.toString()}`;
+}
+
+function extractBackendErrorPayload(data: unknown): BackendSearchErrorPayload | null {
+  if (!isPlainObject(data)) {
+    return null;
+  }
+
+  const code = readNonEmptyString(data.code);
+  const reason = readNonEmptyString(data.reason);
+
+  if (!code && !reason) {
+    return null;
+  }
+
+  return { code, reason };
+}
+
+function mapInvalidQueryReasonToMessage(reason?: string): string {
+  switch (reason) {
+    case 'empty':
+      return 'Aramak istediğiniz ilaç adını veya etken maddeyi girin.';
+    case 'invalid-chars':
+      return 'Geçersiz karakter bulunuyor. Yalnızca harf, rakam ve temel işaretler kullanın.';
+    case 'too-long':
+      return `Arama metni en fazla ${MAX_SEARCH_QUERY_LENGTH} karakter olabilir.`;
+    case 'digits-only':
+      return `Sadece rakamla arama yapılamaz. En az ${MIN_SEARCH_LETTER_COUNT} harf girin.`;
+    case 'too-short':
+      return `Arama yapmak için en az ${MIN_SEARCH_LETTER_COUNT} harf girin.`;
+    default:
+      return 'Geçersiz arama ifadesi gönderildi. Lütfen arama metninizi kontrol edin.';
+  }
+}
+
+function isAbortLikeError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) {
+    return true;
+  }
+  return error instanceof Error && error.name === 'AbortError';
+}
+
+function mapSearchApiError(error: ApiError): ApiError | MedicationSearchValidationError {
+  if (error.code === 'TIMEOUT') {
+    return new ApiError(error.message, {
+      code: 'TIMEOUT',
+      userMessage: 'Arama isteği zaman aşımına uğradı. Lütfen tekrar deneyin.',
+    });
+  }
+
+  if (error.code === 'NETWORK_ERROR') {
+    return new ApiError(error.message, {
+      code: 'NETWORK_ERROR',
+      userMessage:
+        'İlaç arama servisine ulaşılamıyor. İnternet bağlantınızı kontrol edip tekrar deneyin.',
+    });
+  }
+
+  if (error.code === 'CONFIG_ERROR' || error.code === 'INVALID_RESPONSE') {
+    return error;
+  }
+
+  const backendError = extractBackendErrorPayload(error.data);
+
+  if (error.status === 400 || error.status === 422) {
+    if (backendError?.code === 'INVALID_QUERY') {
+      return new MedicationSearchValidationError(
+        mapInvalidQueryReasonToMessage(backendError.reason),
+      );
     }
 
-    const onAbort = () => {
-      clearTimeout(timeoutId);
-      reject(new SearchAbortedError());
-    };
+    return new ApiError(error.message, {
+      code: 'HTTP_ERROR',
+      status: error.status,
+      userMessage: 'Geçersiz arama parametreleri gönderildi. Lütfen aramanızı kontrol edin.',
+    });
+  }
 
-    const timeoutId = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
+  if (error.status === 401) {
+    return new ApiError(error.message, {
+      code: 'HTTP_ERROR',
+      status: error.status,
+      userMessage: 'Oturum doğrulaması başarısız oldu. Lütfen yeniden giriş yapın.',
+    });
+  }
 
-    signal?.addEventListener('abort', onAbort, { once: true });
+  if (error.status === 429) {
+    return new ApiError(error.message, {
+      code: 'HTTP_ERROR',
+      status: error.status,
+      userMessage: 'Çok fazla arama isteği gönderildi. Lütfen kısa bir süre sonra tekrar deneyin.',
+    });
+  }
+
+  if (error.status === 503 || backendError?.code === 'SEARCH_UNAVAILABLE') {
+    return new ApiError(error.message, {
+      code: 'HTTP_ERROR',
+      status: error.status,
+      userMessage: 'İlaç arama hizmeti şu anda kullanılamıyor. Lütfen daha sonra tekrar deneyin.',
+    });
+  }
+
+  if (error.status !== undefined && error.status >= 500) {
+    return new ApiError(error.message, {
+      code: 'HTTP_ERROR',
+      status: error.status,
+      userMessage: 'Sunucu tarafında geçici bir sorun oluştu. Lütfen daha sonra tekrar deneyin.',
+    });
+  }
+
+  return new ApiError(error.message, {
+    code: 'HTTP_ERROR',
+    status: error.status,
+    userMessage: 'İlaç araması şu anda tamamlanamıyor. Lütfen tekrar deneyin.',
   });
 }
 
-function getRelevanceScore(item: MedicationSearchItem, searchableQuery: string): number {
-  const searchableName = toSearchableText(item.name);
-  const searchableIngredients = item.activeIngredients.map(toSearchableText);
+function compareMedicationIds(leftId: string, rightId: string): number {
+  const leftNum = Number(leftId);
+  const rightNum = Number(rightId);
 
-  if (searchableName.startsWith(searchableQuery)) {
-    return 4;
-  }
-  if (searchableIngredients.some((ingredient) => ingredient.startsWith(searchableQuery))) {
-    return 3;
-  }
-  if (searchableName.includes(searchableQuery)) {
-    return 2;
-  }
-  if (searchableIngredients.some((ingredient) => ingredient.includes(searchableQuery))) {
-    return 1;
-  }
-  return 0;
-}
-
-function matchesMedication(
-  item: MedicationSearchItem,
-  searchableQuery: string,
-  filter: MedicationSearchFilter,
-): boolean {
-  if (filter === 'activeIngredient') {
-    return item.activeIngredients.some((ingredient) =>
-      toSearchableText(ingredient).includes(searchableQuery),
-    );
+  if (Number.isSafeInteger(leftNum) && Number.isSafeInteger(rightNum)) {
+    return leftNum - rightNum;
   }
 
-  return toSearchableText(item.name).includes(searchableQuery);
+  return leftId.localeCompare(rightId, 'en');
 }
 
 export function sortMedications(
   items: readonly MedicationSearchItem[],
-  query: string,
   sortBy: MedicationSortOption,
 ): MedicationSearchItem[] {
   const copy = [...items];
 
   if (sortBy === 'nameAsc') {
-    return copy.sort((a, b) => a.name.localeCompare(b.name, 'tr-TR'));
+    return copy.sort((a, b) => {
+      const nameDiff = a.name.localeCompare(b.name, 'tr-TR');
+      return nameDiff !== 0 ? nameDiff : compareMedicationIds(a.id, b.id);
+    });
   }
 
   if (sortBy === 'nameDesc') {
-    return copy.sort((a, b) => b.name.localeCompare(a.name, 'tr-TR'));
+    return copy.sort((a, b) => {
+      const nameDiff = b.name.localeCompare(a.name, 'tr-TR');
+      return nameDiff !== 0 ? nameDiff : compareMedicationIds(a.id, b.id);
+    });
   }
 
-  const searchableQuery = toSearchableText(query);
-  return copy.sort((a, b) => {
-    const scoreDiff = getRelevanceScore(b, searchableQuery) - getRelevanceScore(a, searchableQuery);
-    if (scoreDiff !== 0) {
-      return scoreDiff;
-    }
-    return a.name.localeCompare(b.name, 'tr-TR');
-  });
+  // Preserve backend relevance ordering for default sort.
+  return copy;
 }
 
-/**
- * Searches medications using local mock TİTCK records.
- * When backend integration (17-c) is ready, replace this implementation body with
- * apiRequest(...) from '@/services/api' without changing the UI contract.
- */
 export async function searchMedications({
   query,
   filter = 'name',
   sortBy = 'relevance',
   signal,
 }: MedicationSearchParams): Promise<MedicationSearchResult> {
-  await delayWithSignal(MOCK_LATENCY_MS, signal);
-
-  const searchableQuery = toSearchableText(query);
-
-  if (searchableQuery === MOCK_SEARCH_ERROR_QUERY) {
-    throw new ApiError('Simulated medication search error for UI verification.', {
-      code: 'NETWORK_ERROR',
-      userMessage:
-        'İlaç arama servisine şu anda ulaşılamıyor. Lütfen bağlantınızı kontrol edip tekrar deneyin.',
-    });
+  const validation = validateMedicationSearchQuery(query);
+  if (!validation.valid) {
+    throw new MedicationSearchValidationError(validation.message);
   }
 
-  if (searchableQuery === MOCK_DETAILS_ERROR_QUERY) {
-    return {
-      items: [
-        {
-          id: MOCK_DETAILS_ERROR_QUERY,
-          name: 'Hata Durumu Test Kaydı',
-          activeIngredients: ['Test'],
-          pharmaceuticalForm: 'Tablet',
-          summary: 'İlaç detay ekranındaki hata ve tekrar dene akışını doğrulamak için test kaydı.',
-        },
-      ],
-      totalCount: 1,
-      query,
+  if (signal?.aborted) {
+    throw new SearchAbortedError();
+  }
+
+  const endpointPath = buildSearchEndpointPath(validation.normalizedQuery, filter, sortBy);
+
+  try {
+    const { data } = await apiRequest<unknown>(endpointPath, {
+      method: 'GET',
+      timeoutMs: MEDICATION_SEARCH_TIMEOUT_MS,
+      signal,
+    });
+
+    if (signal?.aborted) {
+      throw new SearchAbortedError();
+    }
+
+    return parseMedicationSearchResponse(data, {
+      query: validation.normalizedQuery,
       filter,
       sortBy,
-    };
+    });
+  } catch (error) {
+    if (error instanceof SearchAbortedError || isAbortLikeError(error, signal)) {
+      throw new SearchAbortedError();
+    }
+
+    if (error instanceof MedicationSearchValidationError) {
+      throw error;
+    }
+
+    if (error instanceof ApiError) {
+      throw mapSearchApiError(error);
+    }
+
+    throw new ApiError(
+      error instanceof Error ? error.message : 'Unknown error during medication search.',
+      {
+        code: 'NETWORK_ERROR',
+        userMessage: 'İlaç araması sırasında beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.',
+      },
+    );
   }
-
-  const matchedItems = MOCK_MEDICATIONS.filter((item) =>
-    matchesMedication(item, searchableQuery, filter),
-  );
-  const sortedItems = sortMedications(matchedItems, query, sortBy);
-
-  return {
-    items: sortedItems,
-    totalCount: sortedItems.length,
-    query,
-    filter,
-    sortBy,
-  };
 }

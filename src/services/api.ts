@@ -48,22 +48,25 @@ const DEFAULT_TIMEOUT_MS = 8000;
 const rawBaseUrl = process.env.EXPO_PUBLIC_API_URL?.trim() ?? '';
 export const API_BASE_URL = rawBaseUrl.replace(/\/+$/, '');
 
-export type ApiErrorCode = 'CONFIG_ERROR' | 'TIMEOUT' | 'NETWORK_ERROR' | 'HTTP_ERROR';
+export type ApiErrorCode =
+  'CONFIG_ERROR' | 'TIMEOUT' | 'NETWORK_ERROR' | 'HTTP_ERROR' | 'INVALID_RESPONSE';
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
   readonly status?: number;
   readonly userMessage: string;
+  readonly data?: unknown;
 
   constructor(
     message: string,
-    options: { code: ApiErrorCode; userMessage: string; status?: number },
+    options: { code: ApiErrorCode; userMessage: string; status?: number; data?: unknown },
   ) {
     super(message);
     this.name = 'ApiError';
     this.code = options.code;
     this.status = options.status;
     this.userMessage = options.userMessage;
+    this.data = options.data;
   }
 }
 
@@ -107,6 +110,9 @@ export function getEndpointUrl(path: string): string | null {
 }
 
 function mapHttpStatusToUserMessage(status: number): string {
+  if (status === 400 || status === 422) {
+    return 'Geçersiz istek parametreleri gönderildi. Lütfen girdinizi kontrol edin.';
+  }
   if (status === 401) {
     return 'Oturum doğrulaması başarısız oldu (401).';
   }
@@ -115,6 +121,9 @@ function mapHttpStatusToUserMessage(status: number): string {
   }
   if (status === 404) {
     return 'İstenen sunucu uç noktası bulunamadı (404).';
+  }
+  if (status === 429) {
+    return 'Çok fazla istek gönderildi. Lütfen kısa bir süre sonra tekrar deneyin.';
   }
   if (status >= 500) {
     return `Sunucu tarafında bir hata oluştu (${status}). Lütfen daha sonra tekrar deneyin.`;
@@ -201,6 +210,7 @@ export async function apiRequest<T = unknown>(
         code: 'HTTP_ERROR',
         status: response.status,
         userMessage: mapHttpStatusToUserMessage(response.status),
+        data: parsedData,
       });
     }
 
