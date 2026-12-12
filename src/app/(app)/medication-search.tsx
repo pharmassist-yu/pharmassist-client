@@ -20,6 +20,7 @@ import { Colors } from '@/constants/colors';
 import { FontSizes } from '@/constants/typography';
 import { ApiError } from '@/services/api';
 import {
+  MedicationSearchValidationError,
   QUICK_SEARCH_EXAMPLES,
   SearchAbortedError,
   searchMedications,
@@ -145,8 +146,10 @@ export default function MedicationSearchScreen() {
 
   const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const activeControllerRef = useRef<AbortController | null>(null);
+  const latestRequestIdRef = useRef(0);
 
   const abortActiveRequest = useCallback(() => {
+    latestRequestIdRef.current += 1;
     if (activeControllerRef.current !== null) {
       activeControllerRef.current.abort();
       activeControllerRef.current = null;
@@ -163,7 +166,6 @@ export default function MedicationSearchScreen() {
     async (
       rawQuery: string,
       activeFilter: MedicationSearchFilter,
-      activeSort: MedicationSortOption,
       options?: { resetSortOnComplete?: boolean },
     ) => {
       abortActiveRequest();
@@ -175,6 +177,9 @@ export default function MedicationSearchScreen() {
         setSearchState({ status: 'invalid', message: validation.message });
         return;
       }
+
+      const requestId = latestRequestIdRef.current + 1;
+      latestRequestIdRef.current = requestId;
 
       const controller = new AbortController();
       activeControllerRef.current = controller;
@@ -190,11 +195,11 @@ export default function MedicationSearchScreen() {
         const result = await searchMedications({
           query: validation.normalizedQuery,
           filter: activeFilter,
-          sortBy: activeSort,
+          sortBy: 'relevance',
           signal: controller.signal,
         });
 
-        if (controller.signal.aborted) {
+        if (controller.signal.aborted || requestId !== latestRequestIdRef.current) {
           return;
         }
 
@@ -219,7 +224,20 @@ export default function MedicationSearchScreen() {
           totalCount: result.totalCount,
         });
       } catch (error) {
-        if (error instanceof SearchAbortedError || controller.signal.aborted) {
+        if (
+          error instanceof SearchAbortedError ||
+          controller.signal.aborted ||
+          requestId !== latestRequestIdRef.current
+        ) {
+          return;
+        }
+
+        if (error instanceof MedicationSearchValidationError) {
+          setHasPendingInput(true);
+          setSearchState({
+            status: 'invalid',
+            message: error.userMessage,
+          });
           return;
         }
 
@@ -234,6 +252,10 @@ export default function MedicationSearchScreen() {
           filter: activeFilter,
           message,
         });
+      } finally {
+        if (activeControllerRef.current === controller) {
+          activeControllerRef.current = null;
+        }
       }
     },
     [abortActiveRequest],
@@ -243,7 +265,7 @@ export default function MedicationSearchScreen() {
     if (searchState.status !== 'success') {
       return [];
     }
-    return sortMedications(searchState.items, searchState.query, sortBy);
+    return sortMedications(searchState.items, sortBy);
   }, [searchState, sortBy]);
 
   const handleQueryChange = (nextText: string) => {
@@ -272,7 +294,7 @@ export default function MedicationSearchScreen() {
 
   const handleSubmitSearch = () => {
     Keyboard.dismiss();
-    void runSearch(query, filter, 'relevance', { resetSortOnComplete: true });
+    void runSearch(query, filter, { resetSortOnComplete: true });
   };
 
   const handleClearSearch = () => {
@@ -294,7 +316,7 @@ export default function MedicationSearchScreen() {
     setFilter(nextFilter);
 
     if (query.trim().length > 0 && !hasPendingInput) {
-      void runSearch(query, nextFilter, sortBy);
+      void runSearch(query, nextFilter);
     }
   };
 
@@ -306,11 +328,15 @@ export default function MedicationSearchScreen() {
   const handleQuickSearch = (example: string) => {
     Keyboard.dismiss();
     setQuery(example);
-    void runSearch(example, filter, 'relevance', { resetSortOnComplete: true });
+    void runSearch(example, filter, { resetSortOnComplete: true });
   };
 
   const handleRetry = () => {
-    void runSearch(query, filter, sortBy);
+    if (searchState.status === 'error') {
+      void runSearch(searchState.query, searchState.filter);
+      return;
+    }
+    void runSearch(query, filter);
   };
 
   const handleSelectMedication = (item: MedicationSearchItem) => {
@@ -566,8 +592,8 @@ export default function MedicationSearchScreen() {
             <Text style={styles.stateTitle}>İlaç veya etken madde aramaya başlayın</Text>
             <Text style={styles.stateDescription}>
               {filter === 'activeIngredient'
-                ? 'Etken madde adını (ör. Parasetamol, İbuprofen) yazarak örnek ilaç kayıtları içinde arama yapabilirsiniz.'
-                : 'Ticari ilaç adını (ör. Parol, Augmentin) yazarak örnek ilaç kayıtları içinde arama yapabilirsiniz.'}
+                ? 'Etken madde adını (ör. Parasetamol, İbuprofen) yazarak ilaç kayıtları içinde arama yapabilirsiniz.'
+                : 'Ticari ilaç adını (ör. Parol, Augmentin) yazarak ilaç kayıtları içinde arama yapabilirsiniz.'}
             </Text>
 
             <View style={styles.quickSection}>
