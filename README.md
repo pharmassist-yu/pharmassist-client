@@ -51,6 +51,34 @@ Run `npm run web` and open the local address printed by Expo in your browser.
 
 If your phone and computer are on different networks, stop Expo with `Ctrl+C` and use `npm start -- --go --tunnel`. If Expo asks you to sign in, run `npx expo login` and use the same Expo account on your phone. Scan the new QR code. The Expo tunnel serves the client only. To test the backend connection, the phone also needs a route to the backend URL.
 
+### OCR Proof of Concept (Development Build)
+
+The standard application can still be run using Expo Go.
+A native development build is required only for testing
+the OCR proof of concept.
+
+Build and install the development application:
+
+- iOS: `npx expo run:ios --device`
+- Android: `npx expo run:android --device` (not yet verified)
+
+For subsequent sessions, start Metro using:
+
+    npx expo start --dev-client
+
+Add `--tunnel` if required for connectivity.
+
+Sign in, navigate to the medication search screen,
+and select **OCR Test**.
+
+The OCR test screen is accessible only in supported
+mobile development builds with the native OCR module
+available. It is disabled in Expo Go, web, and
+production builds.
+
+For detailed setup instructions, test results, and
+limitations, see the [OCR feasibility report](docs/SCRUM-120-ocr-feasibility.md).
+
 ### Verify the backend connection
 
 Open Home (**Ana Sayfa**) and check the **Sunucu Bağlantısı** card. A successful connection shows HTTP 200 and `ok`. If the card shows an error, open `/api/ping` at the configured backend URL in the browser on the same device. Once the endpoint responds, tap **Tekrar Dene** in the app.
