@@ -433,6 +433,16 @@ export default function MedicationSearchScreen() {
           hideBackOnDesktop
         />
 
+        {__DEV__ && Platform.OS !== 'web' && (
+          <Pressable
+            style={styles.mobileSearchButton}
+            onPress={() => router.push('/ocr-test')}
+           >
+            <Ionicons name="camera-outline" size={20} color={Colors.white} />
+            <Text style={styles.searchButtonText}>OCR Testi</Text>
+           </Pressable>
+        )}
+
         <View style={[styles.searchArea, isDesktop && styles.searchPanelDesktop]}>
           <View style={styles.searchRow}>
             <View
