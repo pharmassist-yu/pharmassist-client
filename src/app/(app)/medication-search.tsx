@@ -33,6 +33,7 @@ import {
   toSearchableText,
   validateMedicationSearchQuery,
 } from '@/services/medicationSearchValidation';
+import { isOCRAvailable } from '../../services/ocrAvailability';
 
 type SearchState =
   | { status: 'idle' }
@@ -433,7 +434,7 @@ export default function MedicationSearchScreen() {
           hideBackOnDesktop
         />
 
-        {__DEV__ && Platform.OS !== 'web' && (
+        {isOCRAvailable() && (
           <Pressable
             style={styles.mobileSearchButton}
             onPress={() => router.push('/ocr-test')}

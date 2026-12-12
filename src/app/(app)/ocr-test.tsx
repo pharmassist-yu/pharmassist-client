@@ -8,6 +8,8 @@ import {
   Platform,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { Redirect } from 'expo-router';
+import { isOCRAvailable } from '../../services/ocrAvailability';
 
 export default function OCRTestScreen() {
   const [image, setImage] = useState('');
@@ -67,6 +69,10 @@ export default function OCRTestScreen() {
     } finally {
       setLoading(false);
     }
+  }
+
+  if (!isOCRAvailable()) {
+    return <Redirect href="/medication-search" />;
   }
 
   return (

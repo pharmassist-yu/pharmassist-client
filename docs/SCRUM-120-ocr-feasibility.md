@@ -70,8 +70,13 @@ The prototype supports:
 - Measuring OCR processing time in milliseconds.
 - Displaying image resolution.
 
-The OCR test navigation button is restricted to mobile development builds using the `__DEV__` flag and is hidden in production builds.
+The OCR test button and route are restricted to supported
+mobile development builds. The shared availability check
+verifies development mode, platform, Expo Go status,
+and native OCR module availability.
 
+Unsupported environments are redirected to the medication
+search screen when attempting to access the OCR route.
 The prototype uses Apple Vision through Expo Text Extractor on iOS.
 
 No medication database matching or backend OCR integration was implemented.
@@ -304,6 +309,17 @@ The development server connection is separate from the OCR recognition process. 
 - Test conditions were assessed qualitatively.
 
 The reported accuracy and performance figures should therefore be interpreted as preliminary feasibility results.
+
+### 8.5 Regression Testing
+
+- iOS development build: OCR functionality verified.
+- Expo Go: Login and medication search verified.
+  The OCR button is hidden.
+- Web: Login and medication search verified.
+  The OCR button is hidden.
+- Clean dependency installation: Passed.
+- TypeScript check: Passed.
+- ESLint check: Passed.
 
 ## 9. Privacy and Data Protection
 
