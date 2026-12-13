@@ -48,6 +48,7 @@
     "lint": "expo lint",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "test:medication-details": "node --experimental-strip-types --test tests/medicationDetails.test.mjs",
     "test:health-profile": "node --experimental-strip-types --test tests/healthProfileValidation.test.mjs"
   },
   "private": true

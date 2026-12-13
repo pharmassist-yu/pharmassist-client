@@ -3,6 +3,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   ActivityIndicator,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,7 +18,10 @@ import { FontSizes } from '@/constants/typography';
 import { ApiError } from '@/services/api';
 import {
   getMedicationDetails,
+  getSafeSourceUrl,
+  isValidMedicationId,
   MedicationDetailsAbortedError,
+  MedicationInvalidIdError,
   MedicationNotFoundError,
   type MedicationDetails,
   type VerificationStatus,
@@ -27,11 +31,13 @@ import { toSearchableText } from '@/services/medicationSearchValidation';
 
 type DetailsState =
   | { status: 'loading' }
+  | { status: 'invalidId'; message: string }
   | { status: 'notFound' }
   | { status: 'error'; message: string }
   | { status: 'success'; data: MedicationDetails };
 
 type FetchResult =
+  | { requestKey: string; status: 'invalidId'; message: string }
   | { requestKey: string; status: 'notFound' }
   | { requestKey: string; status: 'error'; message: string }
   | { requestKey: string; status: 'success'; data: MedicationDetails };
@@ -188,8 +194,10 @@ export default function MedicationDetailsScreen() {
   const [fetchResult, setFetchResult] = useState<FetchResult | null>(null);
   const requestKey = `${trimmedId}:${retryCount}`;
 
+  const hasValidId = isValidMedicationId(trimmedId);
+
   useEffect(() => {
-    if (trimmedId.length === 0) {
+    if (!hasValidId) {
       return;
     }
 
@@ -203,6 +211,11 @@ export default function MedicationDetailsScreen() {
       })
       .catch((error: unknown) => {
         if (error instanceof MedicationDetailsAbortedError || controller.signal.aborted) {
+          return;
+        }
+
+        if (error instanceof MedicationInvalidIdError) {
+          setFetchResult({ requestKey, status: 'invalidId', message: error.userMessage });
           return;
         }
 
@@ -222,14 +235,16 @@ export default function MedicationDetailsScreen() {
     return () => {
       controller.abort();
     };
-  }, [trimmedId, requestKey]);
+  }, [hasValidId, trimmedId, requestKey]);
 
-  const state: DetailsState =
-    trimmedId.length === 0
-      ? { status: 'notFound' }
-      : fetchResult && fetchResult.requestKey === requestKey
-        ? fetchResult
-        : { status: 'loading' };
+  const state: DetailsState = !hasValidId
+    ? {
+        status: 'invalidId',
+        message: 'Geçersiz ilaç kimliği. Lütfen ilaç arama ekranından geçerli bir ilaç seçin.',
+      }
+    : fetchResult && fetchResult.requestKey === requestKey
+      ? fetchResult
+      : { status: 'loading' };
 
   const handleBackToSearch = () => {
     if (router.canGoBack()) {
@@ -400,22 +415,6 @@ export default function MedicationDetailsScreen() {
 
     return (
       <View style={styles.detailsStack}>
-        {medication.isMockData && (
-          <View accessible style={styles.mockDataBanner}>
-            <Ionicons
-              name="information-circle-outline"
-              size={18}
-              color={Colors.primary}
-              style={styles.mockDataBannerIcon}
-            />
-            <Text style={styles.mockDataBannerText}>
-              <Text style={styles.mockDataBannerTitle}>Örnek Veri (Mock): </Text>
-              Bu ekranda gösterilen ilaç bilgileri, doğrulama durumları ve kaynak referansları
-              geliştirme amaçlı örnek verilerdir; resmi TİTCK kaydı değildir.
-            </Text>
-          </View>
-        )}
-
         {/* Hero Card (Right 35% slot reserved for future "+ İlaçlarıma Ekle" button on desktop >= 768px) */}
         <View style={[styles.heroCard, isTwoColumnGrid && styles.heroCardDesktop]}>
           <View style={[styles.heroTopRow, isDesktop && styles.heroTopRowDesktop]}>
@@ -525,9 +524,7 @@ export default function MedicationDetailsScreen() {
                 color={verificationMeta.text}
                 style={styles.statusNoticeIcon}
               />
-              <Text style={styles.statusNoticeText}>
-                {medication.verificationNote ?? verificationMeta.description}
-              </Text>
+              <Text style={styles.statusNoticeText}>{verificationMeta.description}</Text>
             </View>
           )}
         </View>
@@ -555,58 +552,63 @@ export default function MedicationDetailsScreen() {
 
         {/* Source References & Verification */}
         <View style={styles.sectionCard}>
-          <View style={styles.sourcesHeader}>
-            <View style={styles.sectionTitleRow}>
-              <View style={styles.sectionIconBox}>
-                <Ionicons name="shield-checkmark-outline" size={18} color={Colors.primary} />
-              </View>
-              <Text style={styles.sectionTitle}>Kaynak Referansları ve Doğrulama</Text>
+          <View style={styles.sectionTitleRow}>
+            <View style={styles.sectionIconBox}>
+              <Ionicons name="shield-checkmark-outline" size={18} color={Colors.primary} />
             </View>
-            <View
-              style={[
-                styles.verificationPill,
-                {
-                  backgroundColor: verificationMeta.background,
-                  borderColor: verificationMeta.border,
-                },
-              ]}
-            >
-              <Ionicons name={verificationMeta.icon} size={14} color={verificationMeta.text} />
-              <Text style={[styles.verificationPillText, { color: verificationMeta.text }]}>
-                {verificationMeta.label}
-              </Text>
-            </View>
+            <Text style={styles.sectionTitle}>Kaynak Referansları ve Doğrulama</Text>
           </View>
 
-          {medication.verificationStatus === 'verified' && medication.verificationNote && (
-            <Text style={styles.sourceNote}>{medication.verificationNote}</Text>
+          {medication.sources.some((source) => source.verificationStatus === 'unverified') && (
+            <Text style={styles.sourceHelperText}>
+              Kaynak belgelerin doğrulama durumu, ilaç kaydı ve alan doğrulamalarından ayrı
+              değerlendirilir.
+            </Text>
           )}
 
           {medication.sources.length > 0 ? (
             <View style={styles.sourcesList}>
               {medication.sources.map((source) => {
                 const sourceMeta = getVerificationBadgeMeta(source.verificationStatus);
+                const safeUrl = getSafeSourceUrl(source.url);
+                const metaText = [
+                  source.publisher,
+                  source.documentType,
+                  source.referenceCode,
+                  source.lastUpdated ? `Güncelleme: ${source.lastUpdated}` : undefined,
+                ]
+                  .filter(Boolean)
+                  .join(' • ');
+
                 return (
                   <View key={source.id} style={styles.sourceItem}>
                     <View style={styles.sourceItemMain}>
                       <Text style={styles.sourceTitle}>{source.title}</Text>
-                      <Text style={styles.sourceMetaText}>
-                        {[
-                          source.publisher,
-                          source.documentType,
-                          source.referenceCode,
-                          source.lastUpdated ? `Güncelleme: ${source.lastUpdated}` : undefined,
-                        ]
-                          .filter(Boolean)
-                          .join(' • ')}
-                      </Text>
+                      {metaText.length > 0 && <Text style={styles.sourceMetaText}>{metaText}</Text>}
+                      {safeUrl && (
+                        <Pressable
+                          accessibilityRole="link"
+                          accessibilityLabel={`${source.title} kaynağını aç`}
+                          hitSlop={8}
+                          onPress={() => {
+                            Linking.openURL(safeUrl).catch(() => {});
+                          }}
+                          style={({ pressed }) => [
+                            styles.sourceLinkButton,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <Ionicons name="open-outline" size={14} color={Colors.primary} />
+                          <Text style={styles.sourceLinkText}>Kaynağı Aç</Text>
+                        </Pressable>
+                      )}
                     </View>
                     <View
                       style={[styles.sourceStatusChip, { backgroundColor: sourceMeta.background }]}
                     >
                       <Ionicons name={sourceMeta.icon} size={14} color={sourceMeta.text} />
                       <Text style={[styles.sourceStatusText, { color: sourceMeta.text }]}>
-                        {sourceMeta.label}
+                        Belge: {sourceMeta.label}
                       </Text>
                     </View>
                   </View>
@@ -633,6 +635,24 @@ export default function MedicationDetailsScreen() {
             <Text style={styles.stateDescription}>
               Seçilen ilaca ait etken madde, form ve kaynak bilgileri getiriliyor.
             </Text>
+          </View>
+        )}
+
+        {state.status === 'invalidId' && (
+          <View accessibilityLiveRegion="polite" style={styles.stateCard}>
+            <View style={[styles.stateIconBox, styles.warningIconBox]}>
+              <Ionicons name="alert-circle-outline" size={26} color={Colors.warning} />
+            </View>
+            <Text style={styles.stateTitle}>Geçersiz ilaç bağlantısı</Text>
+            <Text style={styles.stateDescription}>{state.message}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Arama sonuçlarına dön"
+              onPress={handleBackToSearch}
+              style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.primaryButtonText}>Arama Sonuçlarına Dön</Text>
+            </Pressable>
           </View>
         )}
 
@@ -728,30 +748,6 @@ const styles = StyleSheet.create({
   },
   detailsStack: {
     gap: 16,
-  },
-  mockDataBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-    backgroundColor: Colors.primarySoft,
-    borderWidth: 1,
-    borderColor: Colors.primary,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  mockDataBannerIcon: {
-    marginTop: 1,
-  },
-  mockDataBannerTitle: {
-    fontWeight: '700',
-    color: Colors.primary,
-  },
-  mockDataBannerText: {
-    flex: 1,
-    fontSize: FontSizes.xs,
-    color: Colors.text,
-    lineHeight: 18,
   },
   heroCard: {
     backgroundColor: Colors.surface,
@@ -1075,17 +1071,10 @@ const styles = StyleSheet.create({
     fontSize: FontSizes.sm,
     color: Colors.textSecondary,
   },
-  sourcesHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  sourceNote: {
-    fontSize: FontSizes.sm,
+  sourceHelperText: {
+    fontSize: FontSizes.xs,
     color: Colors.textSecondary,
-    lineHeight: 20,
+    lineHeight: 18,
   },
   sourcesList: {
     gap: 10,
@@ -1115,6 +1104,18 @@ const styles = StyleSheet.create({
   sourceMetaText: {
     fontSize: FontSizes.xs,
     color: Colors.textSecondary,
+  },
+  sourceLinkButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    marginTop: 2,
+  },
+  sourceLinkText: {
+    fontSize: FontSizes.xs,
+    fontWeight: '600',
+    color: Colors.primary,
   },
   sourceStatusChip: {
     flexDirection: 'row',
