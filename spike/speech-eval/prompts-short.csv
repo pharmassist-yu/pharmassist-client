@@ -1,0 +1,16 @@
+prompt_id,expected_id,expected_text,kind,variant_note,spoken_text
+Q01,parol,Parol,brand,,Parol
+Q02,augmentin,Augmentin,brand,"say it as written: ""augmentin""",Augmentin
+Q03,augmentin,Augmentin,brand,"say it the Turkish way: ""ogmentin""",ogmentin
+Q04,pedifen,Pedifen,brand,,Pedifen
+Q05,abilify,Abilify,brand,,Abilify
+Q06,klacid,Klacid,brand,"say it ""klasid""",klasid
+Q07,klacid,Klacid,brand,"say it ""klakid""",klakid
+Q08,parasetamol,Parasetamol,ingredient,,Parasetamol
+Q09,ibuprofen,İbuprofen,ingredient,,İbuprofen
+Q10,amoksisilin,Amoksisilin,ingredient,,Amoksisilin
+Q11,klaritromisin,Klaritromisin,ingredient,,Klaritromisin
+Q12,aripiprazol,Aripiprazol,ingredient,,Aripiprazol
+Q13,parol,Parol beş yüz miligram tablet,phrase,name plus strength and form,Parol beş yüz miligram tablet
+Q14,,Majezik,decoy,not in dataset: should give no match,Majezik
+Q15,,Nurofen,decoy,not in dataset: should give no match,Nurofen

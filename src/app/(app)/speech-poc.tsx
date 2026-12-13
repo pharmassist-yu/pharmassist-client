@@ -2,6 +2,7 @@
 // Not part of the production UI. Needs a development build (does not run in Expo Go).
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
+import { router, type Href } from 'expo-router';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Colors } from '@/constants/colors';
@@ -168,6 +169,13 @@ export default function SpeechPocScreen() {
             </Text>
           ))}
         </View>
+
+        <Pressable
+          style={styles.secondaryButton}
+          onPress={() => router.push('/speech-batch' as Href)}
+        >
+          <Text style={styles.secondaryText}>Batch test with WAV files (Android 13+/iOS)</Text>
+        </Pressable>
 
         <Pressable
           style={[styles.micButton, listening && styles.micButtonActive]}

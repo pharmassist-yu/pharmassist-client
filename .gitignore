@@ -183,3 +183,6 @@ spike/speech-eval/clips/
 spike/speech-eval/results*.csv
 spike/speech-eval/summary*.csv
 spike/speech-eval/manifest.csv
+
+
+docs/spikes/
