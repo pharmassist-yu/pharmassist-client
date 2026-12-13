@@ -174,3 +174,15 @@ expo-env.d.ts
 *.mobileprovision
 *.pem
 .DS_Store
+
+docs/spikes/P-19a-speech-recognition-summary.docx
+
+# P-19a speech spike
+spike/speech-eval/node_modules/
+spike/speech-eval/clips/
+spike/speech-eval/results*.csv
+spike/speech-eval/summary*.csv
+spike/speech-eval/manifest.csv
+
+
+docs/spikes/

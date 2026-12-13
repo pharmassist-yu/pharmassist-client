@@ -1,6 +1,6 @@
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import {
   ActivityIndicator,
   Keyboard,
@@ -469,7 +469,16 @@ export default function MedicationSearchScreen() {
             <Text style={styles.searchButtonText}>OCR Testi</Text>
            </Pressable>
         )}
-
+        {__DEV__ && (
+          <Pressable
+            style={styles.secondaryButton}
+            onPress={() => router.push('/speech-poc' as Href)}
+          >
+            <Text style={styles.secondaryButtonText}>
+              [DEV] Sesli arama denemesi (P-19a)
+            </Text>
+          </Pressable>
+        )}
         <View style={[styles.searchArea, isDesktop && styles.searchPanelDesktop]}>
           <View style={styles.searchRow}>
             <View

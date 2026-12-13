@@ -32,6 +32,13 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "PharmAssist, ilaç adını sesle aramak için mikrofonunuzu kullanır.",
+          "speechRecognitionPermission": "PharmAssist, söylediğiniz ilaç adını metne çevirmek için konuşma tanımayı kullanır."
+        }
       ]
     ],
     "experiments": {
