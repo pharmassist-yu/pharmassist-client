@@ -8,6 +8,16 @@ import { useAuth } from '@/contexts/AuthContext';
 import { FontSizes } from '@/constants/typography';
 
 export const DESKTOP_BREAKPOINT = 768;
+export const COMPACT_SIDEBAR_BREAKPOINT = 900;
+export const SIDEBAR_WIDTH_COMPACT = 200;
+export const SIDEBAR_WIDTH_EXPANDED = 248;
+
+export function getSidebarWidth(windowWidth: number): number {
+  if (windowWidth < DESKTOP_BREAKPOINT) {
+    return 0;
+  }
+  return windowWidth < COMPACT_SIDEBAR_BREAKPOINT ? SIDEBAR_WIDTH_COMPACT : SIDEBAR_WIDTH_EXPANDED;
+}
 
 const emptySubscribe = () => () => {};
 
@@ -81,8 +91,12 @@ interface AppShellProps {
 export function AppShell({ children }: AppShellProps) {
   const { signOut } = useAuth();
   const isDesktop = useIsDesktop();
+  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
+
+  const sidebarWidth = getSidebarWidth(width);
+  const isCompactSidebar = sidebarWidth === SIDEBAR_WIDTH_COMPACT;
 
   const handleNavigate = (href: Href) => {
     if (pathname === href) {
@@ -101,7 +115,16 @@ export function AppShell({ children }: AppShellProps) {
 
     return (
       <View style={styles.desktopContainer}>
-        <View style={[styles.sidebar, { paddingTop: Math.max(insets.top, 24) }]}>
+        <View
+          style={[
+            styles.sidebar,
+            {
+              width: sidebarWidth,
+              paddingHorizontal: isCompactSidebar ? 12 : 16,
+              paddingTop: Math.max(insets.top, 24),
+            },
+          ]}
+        >
           <Text style={styles.brand}>PharmAssist</Text>
 
           <View style={styles.sidebarNav}>
@@ -109,7 +132,9 @@ export function AppShell({ children }: AppShellProps) {
               const isActive =
                 item.href === '/home'
                   ? pathname === '/home' || pathname === '/reminders'
-                  : pathname === item.href;
+                  : item.href === '/medication-search'
+                    ? pathname === '/medication-search' || pathname.startsWith('/medications')
+                    : pathname === item.href;
 
               return (
                 <Pressable
@@ -119,6 +144,7 @@ export function AppShell({ children }: AppShellProps) {
                   onPress={() => handleNavigate(item.href)}
                   style={({ pressed }) => [
                     styles.sidebarItem,
+                    isCompactSidebar && styles.sidebarItemCompact,
                     isActive && styles.sidebarItemActive,
                     pressed && styles.pressed,
                   ]}
@@ -143,6 +169,7 @@ export function AppShell({ children }: AppShellProps) {
               onPress={() => handleNavigate(SIDEBAR_ACCOUNT_ITEM.href)}
               style={({ pressed }) => [
                 styles.sidebarItem,
+                isCompactSidebar && styles.sidebarItemCompact,
                 isAccountActive && styles.sidebarItemActive,
                 pressed && styles.pressed,
               ]}
@@ -163,7 +190,11 @@ export function AppShell({ children }: AppShellProps) {
               accessibilityRole="button"
               accessibilityLabel="Çıkış Yap"
               onPress={handleLogout}
-              style={({ pressed }) => [styles.sidebarItem, pressed && styles.pressed]}
+              style={({ pressed }) => [
+                styles.sidebarItem,
+                isCompactSidebar && styles.sidebarItemCompact,
+                pressed && styles.pressed,
+              ]}
             >
               <Ionicons name="log-out-outline" size={20} color={Colors.danger} />
               <Text style={styles.logoutText}>Çıkış Yap</Text>
@@ -226,11 +257,9 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.background,
   },
   sidebar: {
-    width: 248,
     backgroundColor: Colors.surface,
     borderRightWidth: 1,
     borderRightColor: Colors.border,
-    paddingHorizontal: 16,
   },
   brand: {
     fontSize: FontSizes.lg,
@@ -257,10 +286,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 10,
   },
+  sidebarItemCompact: {
+    gap: 10,
+    paddingHorizontal: 10,
+  },
   sidebarItemActive: {
     backgroundColor: Colors.primarySoft,
   },
   sidebarItemText: {
+    flexShrink: 1,
     fontSize: FontSizes.sm,
     fontWeight: '500',
     color: Colors.textSecondary,
@@ -270,6 +304,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   logoutText: {
+    flexShrink: 1,
     fontSize: FontSizes.sm,
     fontWeight: '500',
     color: Colors.danger,
