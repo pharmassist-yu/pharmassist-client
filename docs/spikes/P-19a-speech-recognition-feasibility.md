@@ -24,7 +24,7 @@ Out of scope: full voice search integration, backend search, text-to-speech, rem
 - Packages added: `expo-speech-recognition` 58.2, `expo-dev-client`, `expo-audio` (for later recording work).
 
 ## 4. Proof of concept
-- Screen: `src/app/(app)/speech-poc.tsx`, reached from a dev-only link on the medication search screen.
+- Screen: `src/dev/SpeechPocScreen.tsx` (route `src/app/(app)/speech-poc.tsx`), reached from a developer-only link on the medication search screen. It is hidden unless `EXPO_PUBLIC_ENABLE_SPEECH_POC=true` is set in a development build (`src/constants/devFeatures.ts`); the routes redirect to the home screen otherwise.
 - Recognition language `tr-TR`, interim results, 3 alternatives, `iosTaskHint: 'search'`.
 - Switches for vocabulary hints (`contextualStrings` from `src/constants/speechVocabulary.ts`) and on-device mode.
 - "Check support" shows recognizer availability, on-device support, and whether `tr-TR` is supported and installed.

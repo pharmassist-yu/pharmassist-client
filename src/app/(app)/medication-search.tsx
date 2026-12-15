@@ -35,6 +35,7 @@ import {
   validateMedicationSearchQuery,
 } from '@/services/medicationSearchValidation';
 import { isOCRAvailable } from '../../services/ocrAvailability';
+import { SPEECH_POC_ENABLED } from '@/constants/devFeatures';
 
 type SearchState =
   | { status: 'idle' }
@@ -469,7 +470,7 @@ export default function MedicationSearchScreen() {
             <Text style={styles.searchButtonText}>OCR Testi</Text>
            </Pressable>
         )}
-        {__DEV__ && (
+        {SPEECH_POC_ENABLED && (
           <Pressable
             style={styles.secondaryButton}
             onPress={() => router.push('/speech-poc' as Href)}

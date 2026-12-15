@@ -52,7 +52,7 @@ For the minimum needed by the ticket (about 15 min of recording) use `prompts-sh
 ## Live tests of the built-in recognizers (semi-automated)
 **Android 13+ / iPhone (file input, real platform recognizer, no microphone):**
 1. Build the dev app (`npx expo run:android`), copy the WAV clips to the phone (USB or cloud drive).
-2. In the app open the medication search screen > [DEV] link > "Batch test with WAV files".
+2. Turn the dev screens on first: add `EXPO_PUBLIC_ENABLE_SPEECH_POC=true` to your local `.env` and restart Expo (they are hidden otherwise). Then open the medication search screen > [DEV] link > "Batch test with WAV files".
 3. Choose all clips, tap "Run". Each clip is transcribed twice (without and with hints). Tap "Share results CSV" and send it to yourself, save it as `results-live.csv`.
 4. Score: `node score.mjs prompts-short.csv manifest.csv results-live.csv summary-live.csv`.
 Notes: `latency_ms` includes the time it takes to stream the file, so it is not real end-of-speech latency. Android 12 and below, and the web, do not support file input.
