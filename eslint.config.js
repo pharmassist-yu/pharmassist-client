@@ -5,7 +5,7 @@ const prettierConfig = require('eslint-config-prettier/flat');
 
 module.exports = defineConfig([
   {
-    ignores: ['dist/*', '.expo/*'],
+    ignores: ['dist/*', '.expo/*', 'spike/**'],
   },
   expoConfig,
   prettierConfig,

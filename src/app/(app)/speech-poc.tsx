@@ -2,7 +2,7 @@
 // Not part of the production UI. Needs a development build (does not run in Expo Go).
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
-import { router, type Href } from 'expo-router';
+import { Redirect, router, type Href } from 'expo-router';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Colors } from '@/constants/colors';
@@ -19,7 +19,7 @@ type Timing = {
   afterStopMs?: number;
 };
 
-export default function SpeechPocScreen() {
+function SpeechPocScreenContent() {
   const [listening, setListening] = useState(false);
   const [partial, setPartial] = useState('');
   const [finalText, setFinalText] = useState('');
@@ -280,3 +280,11 @@ const styles = StyleSheet.create({
   errorBox: { backgroundColor: Colors.dangerSoft, borderRadius: 8, padding: 12 },
   errorText: { color: Colors.danger, fontSize: FontSizes.sm },
 });
+
+export default function SpeechPocScreen() {
+  // Developer-only screen: block direct navigation (URL or deep link) in production.
+  if (!__DEV__) {
+    return <Redirect href="/medication-search" />;
+  }
+  return <SpeechPocScreenContent />;
+}

@@ -2,6 +2,7 @@
 // phone's own recognizer (file input, no microphone) and produces a results CSV for spike/speech-eval/score.mjs.
 // Needs a development build, Android 13+ or iOS, and 16 kHz mono 16-bit PCM WAV clips.
 import { useRef, useState } from 'react';
+import { Redirect } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import {
   AudioEncodingAndroid,
@@ -78,7 +79,7 @@ function transcribeFile(uri: string, useHints: boolean, onDevice: boolean): Prom
   });
 }
 
-export default function SpeechBatchScreen() {
+function SpeechBatchScreenContent() {
   const [files, setFiles] = useState<DocumentPicker.DocumentPickerAsset[]>([]);
   const [progress, setProgress] = useState('');
   const [csv, setCsv] = useState('');
@@ -234,3 +235,11 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
   },
 });
+
+export default function SpeechBatchScreen() {
+  // Developer-only screen: block direct navigation (URL or deep link) in production.
+  if (!__DEV__) {
+    return <Redirect href="/medication-search" />;
+  }
+  return <SpeechBatchScreenContent />;
+}
