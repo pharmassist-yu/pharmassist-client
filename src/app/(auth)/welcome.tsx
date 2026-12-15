@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -38,6 +39,26 @@ export default function WelcomeScreen() {
               <Text style={styles.secondaryButtonText}>Kayıt Ol</Text>
             </Pressable>
           </PlaceholderCard>
+
+          <View style={styles.previewSection}>
+            <View style={styles.divider} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Sağlık Profesyoneli Önizlemesi (Örnek Veri)"
+              onPress={() => router.push('/professional-preview')}
+              style={({ pressed }) => [styles.previewLinkCard, pressed && styles.pressed]}
+            >
+              <View style={styles.previewLinkTextBlock}>
+                <Text style={styles.previewLinkTitle}>
+                  Sağlık Profesyoneli Önizlemesi (Örnek Veri)
+                </Text>
+                <Text style={styles.previewLinkSubtitle}>
+                  Salt okunur önizleme akışı • Gerçek hasta verisi içermez
+                </Text>
+              </View>
+              <Ionicons name="arrow-forward" size={18} color={Colors.textSecondary} />
+            </Pressable>
+          </View>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -96,6 +117,38 @@ const styles = StyleSheet.create({
     fontSize: FontSizes.md,
     fontWeight: '600',
     color: Colors.primary,
+  },
+  previewSection: {
+    gap: 14,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: Colors.border,
+  },
+  previewLinkCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  previewLinkTextBlock: {
+    flex: 1,
+    gap: 2,
+  },
+  previewLinkTitle: {
+    fontSize: FontSizes.sm,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  previewLinkSubtitle: {
+    fontSize: FontSizes.xs,
+    color: Colors.textMuted,
   },
   pressed: {
     opacity: 0.8,
