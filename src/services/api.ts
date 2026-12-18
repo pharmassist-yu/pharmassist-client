@@ -1,10 +1,13 @@
 import {
   advanceSessionGeneration,
   clearNativeAuthToken,
+  consumeNativeCredentialError,
   getNativeAuthToken,
   getSessionGeneration,
+  hasPendingNativeLogout,
   isNativeAuthPlatform,
   isSessionGenerationCurrent,
+  markNativeLogoutPending,
   setNativeAuthToken,
 } from '@/services/authTransport';
 
@@ -66,7 +69,12 @@ function getBackendErrorCode(data: unknown): string | null {
 }
 
 export type ApiErrorCode =
-  'CONFIG_ERROR' | 'TIMEOUT' | 'NETWORK_ERROR' | 'HTTP_ERROR' | 'INVALID_RESPONSE';
+  | 'CONFIG_ERROR'
+  | 'PENDING_LOGOUT'
+  | 'TIMEOUT'
+  | 'NETWORK_ERROR'
+  | 'HTTP_ERROR'
+  | 'INVALID_RESPONSE';
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
@@ -96,6 +104,7 @@ export interface ApiRequestOptions {
   csrf?: boolean;
   retryCsrf?: boolean;
   sessionGeneration?: number;
+  suppressSessionInvalidation?: boolean;
 }
 
 export interface PingResult {
@@ -199,6 +208,7 @@ export async function apiRequest<T = unknown>(
     csrf = false,
     retryCsrf = true,
     sessionGeneration,
+    suppressSessionInvalidation = false,
   } = options;
   const url = buildApiUrl(path);
   const requestGeneration =
@@ -283,7 +293,9 @@ export async function apiRequest<T = unknown>(
       if (response.status === 401) {
         if (isSessionGenerationCurrent(requestGeneration)) {
           await clearNativeAuthToken(requestGeneration);
-          notifySessionInvalid(getBackendErrorCode(parsedData));
+          if (!suppressSessionInvalidation) {
+            notifySessionInvalid(getBackendErrorCode(parsedData));
+          }
         }
       }
 
@@ -510,6 +522,31 @@ export async function login(input: LoginRequest): Promise<LoginResult> {
 export async function getCurrentSession(
   sessionGeneration = getSessionGeneration(),
 ): Promise<AuthenticatedPatient> {
+  if (isNativeAuthPlatform()) {
+    const pendingLogout = await hasPendingNativeLogout(sessionGeneration);
+    if (!isSessionGenerationCurrent(sessionGeneration)) {
+      throw new ApiError('Session restoration belongs to a superseded session.', {
+        code: 'CONFIG_ERROR',
+        userMessage: 'Oturum doğrulaması iptal edildi.',
+      });
+    }
+    const credentialError = consumeNativeCredentialError();
+    if (pendingLogout === true) {
+      throw new ApiError('Native session restoration is blocked by a pending logout.', {
+        code: 'PENDING_LOGOUT',
+        userMessage:
+          'Önceki oturum kapatılamadı. Bağlantıyı kontrol edip çıkış işlemini tekrar deneyin veya yeniden giriş yapın.',
+      });
+    }
+    if (pendingLogout === null || credentialError) {
+      throw new ApiError('Unable to verify pending native logout state.', {
+        code: 'CONFIG_ERROR',
+        userMessage:
+          credentialError ??
+          'Oturum kapatılamadı. Güvenli çıkış durumu doğrulanamadı; tekrar deneyin veya yeniden giriş yapın.',
+      });
+    }
+  }
   const { data } = await apiRequest<AuthenticatedPatient>('/api/v1/auth/me', {
     method: 'GET',
     sessionGeneration,
@@ -554,10 +591,33 @@ export async function logout(
   }
   logoutOperationInProgress = true;
   try {
+    if (isNativeAuthPlatform()) {
+      const intentRecorded = await markNativeLogoutPending(logoutGeneration);
+      if (!intentRecorded) {
+        if (!isSessionGenerationCurrent(logoutGeneration)) {
+          return false;
+        }
+        const intentError = consumeNativeCredentialError();
+        const credentialCleared = await clearNativeAuthToken(logoutGeneration);
+        const cleanupError = consumeNativeCredentialError();
+        if (credentialCleared && isSessionGenerationCurrent(logoutGeneration)) {
+          advanceSessionGeneration();
+        }
+        throw new ApiError('Failed to persist native logout intent.', {
+          code: 'CONFIG_ERROR',
+          userMessage: credentialCleared
+            ? 'Güvenli çıkış durumu kaydedilemedi. Cihazdaki oturum bilgisi silindi; lütfen yeniden giriş yapın.'
+            : cleanupError ??
+              intentError ??
+              'Oturum kapatılamadı. Güvenli oturum bilgisi silinemedi; tekrar deneyin.',
+        });
+      }
+    }
     await apiRequest<unknown>('/api/v1/auth/logout', {
       method: 'POST',
       csrf: !isNativeAuthPlatform(),
       sessionGeneration: logoutGeneration,
+      suppressSessionInvalidation: true,
     });
     if (!isSessionGenerationCurrent(logoutGeneration)) {
       return false;
@@ -572,6 +632,12 @@ export async function logout(
       error.status === 401 &&
       isSessionGenerationCurrent(logoutGeneration)
     ) {
+      const credentialCleared = await clearNativeAuthToken(logoutGeneration);
+      if (!credentialCleared || !isSessionGenerationCurrent(logoutGeneration)) {
+        return false;
+      }
+      clearWebCsrf();
+      advanceSessionGeneration();
       return true;
     }
     throw error;

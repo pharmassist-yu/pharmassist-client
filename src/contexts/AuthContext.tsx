@@ -16,6 +16,7 @@ import {
   consumeNativeCredentialError,
   getNativeAuthToken,
   getSessionGeneration,
+  hasPendingNativeLogout,
   isNativeAuthPlatform,
   isSessionGenerationCurrent,
 } from '@/services/authTransport';
@@ -82,11 +83,32 @@ export function AuthProvider({ children }: AuthProviderProps) {
     setAuthFeedback(null);
 
     if (isNativeAuthPlatform()) {
+      const logoutPending = await hasPendingNativeLogout(restoreGeneration);
+      const logoutStateError = consumeNativeCredentialError();
+      if (!isSessionGenerationCurrent(restoreGeneration)) {
+        return;
+      }
+      if (logoutPending === true) {
+        clearSession(
+          'Önceki oturum kapatılamadı. Bağlantıyı kontrol edip çıkış işlemini tekrar deneyin veya yeniden giriş yapın.',
+        );
+        return;
+      }
+      if (logoutPending === null || logoutStateError) {
+        clearSession(
+          logoutStateError ??
+            'Oturum kapatılamadı. Güvenli çıkış durumu doğrulanamadı; tekrar deneyin veya yeniden giriş yapın.',
+        );
+        return;
+      }
+
       const token = await getNativeAuthToken();
       const credentialError = consumeNativeCredentialError();
+      if (!isSessionGenerationCurrent(restoreGeneration)) {
+        return;
+      }
       if (credentialError) {
-        setStatus('unauthenticated');
-        setAuthFeedback(credentialError);
+        clearSession(credentialError);
         return;
       }
       if (!token) {
@@ -123,7 +145,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
       if (!isSessionGenerationCurrent(restoreGeneration)) {
         return;
       }
-      if (error instanceof ApiError && error.status === 401) {
+      if (error instanceof ApiError && error.code === 'PENDING_LOGOUT') {
+        clearSession(error.userMessage);
+      } else if (error instanceof ApiError && error.status === 401) {
         await clearNativeAuthToken();
         clearSession(
           getApiErrorCode(error) === 'SESSION_EXPIRED'
@@ -181,7 +205,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
               if (!isSessionGenerationCurrent(resumeGeneration)) {
                 return;
               }
-              if (error instanceof ApiError && error.status === 401) {
+              if (error instanceof ApiError && error.code === 'PENDING_LOGOUT') {
+                clearSession(error.userMessage);
+              } else if (error instanceof ApiError && error.status === 401) {
                 clearSession(
                   getApiErrorCode(error) === 'SESSION_EXPIRED'
                     ? 'Oturumunuzun süresi doldu. Lütfen tekrar giriş yapın.'
@@ -245,7 +271,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
         error instanceof ApiError
           ? error.status === 429
             ? 'Çok fazla oturumu kapatma denemesi yapıldı. Lütfen daha sonra tekrar deneyin.'
-            : 'Oturum sunucudan kapatılamadı. Tekrar deneyebilir veya bağlantıyı kontrol edebilirsiniz.'
+            : error.code === 'CONFIG_ERROR'
+              ? error.userMessage
+              : 'Oturum sunucudan kapatılamadı. Tekrar deneyebilir veya bağlantıyı kontrol edebilirsiniz.'
           : 'Oturum sunucudan kapatılamadı. Lütfen tekrar deneyin.';
       setAuthFeedback(message);
     } finally {

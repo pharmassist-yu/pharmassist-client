@@ -192,7 +192,8 @@ test('successful logout revokes and clears credentials; failed logout remains re
   const pendingLogout = api.logout();
   const { req, res } = await logoutRequestReceived;
   assert.equal(req.headers['x-auth-token'], 'native-session-B');
-  assert.equal(storedToken, 'native-session-B');
+  assert.equal(await authTransport.getNativeAuthToken(), 'native-session-B');
+  assert.equal(await authTransport.hasPendingNativeLogout(), true);
   json(res, 204, null);
   assert.equal(await pendingLogout, true);
   assert.equal(storedToken, null);
@@ -201,7 +202,190 @@ test('successful logout revokes and clears credentials; failed logout remains re
   handler = (_req, res) =>
     json(res, 503, { code: 'AUTH_UNAVAILABLE', message: 'unavailable', field: null });
   await assert.rejects(api.logout(), (error) => error.status === 503);
-  assert.equal(storedToken, 'native-session-C');
+  assert.equal(await authTransport.getNativeAuthToken(), 'native-session-C');
+  assert.equal(await authTransport.hasPendingNativeLogout(), true);
+});
+
+test('confirmed unauthenticated logout clears the credential and pending marker', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('native');
+  let storedToken = 'invalidated-patient-token';
+  authTransport.setAuthTransportForTests('native', {
+    getItemAsync: async () => storedToken,
+    setItemAsync: async (_key, value) => {
+      storedToken = value;
+    },
+    deleteItemAsync: async () => {
+      storedToken = null;
+    },
+  });
+  handler = (_req, res) =>
+    json(res, 401, { code: 'UNAUTHENTICATED', message: 'invalidated', field: null });
+
+  assert.equal(await api.logout(), true);
+  assert.equal(storedToken, null);
+  assert.equal(await authTransport.hasPendingNativeLogout(), false);
+});
+
+test('offline logout survives restart and blocks restoration until logout is retried', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('native');
+  let storedValue = 'offline-patient-token';
+  const store = {
+    getItemAsync: async () => storedValue,
+    setItemAsync: async (_key, value) => {
+      storedValue = value;
+    },
+    deleteItemAsync: async () => {
+      storedValue = null;
+    },
+  };
+  authTransport.setAuthTransportForTests('native', store);
+  requests.length = 0;
+  handler = (req) => {
+    assert.equal(req.url, '/api/v1/auth/logout');
+    assert.equal(req.headers['x-auth-token'], 'offline-patient-token');
+    req.socket.destroy();
+  };
+
+  await assert.rejects(api.logout(), (error) => error.code === 'NETWORK_ERROR');
+  assert.equal(await authTransport.hasPendingNativeLogout(), true);
+  assert.equal(await authTransport.getNativeAuthToken(), 'offline-patient-token');
+  assert.equal(requests.filter((request) => request.url === '/api/v1/auth/logout').length, 1);
+
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('native', store);
+  requests.length = 0;
+  handler = (_req, res) =>
+    json(res, 200, {
+      userId: '51',
+      fullName: 'Patient A',
+      role: 'PATIENT',
+      tcknRegistered: true,
+    });
+
+  await assert.rejects(
+    api.getCurrentSession(),
+    (error) => error.code === 'PENDING_LOGOUT',
+  );
+  assert.equal(requests.some((request) => request.url === '/api/v1/auth/me'), false);
+
+  handler = (req, res) => {
+    assert.equal(req.url, '/api/v1/auth/logout');
+    assert.equal(req.headers['x-auth-token'], 'offline-patient-token');
+    json(res, 204, null);
+  };
+  assert.equal(await api.logout(), true);
+  assert.equal(storedValue, null);
+  assert.equal(await authTransport.hasPendingNativeLogout(), false);
+});
+
+test('native sign-in replaces a pending logout credential and clears its marker', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('native');
+  let storedValue = 'previous-patient-token';
+  authTransport.setAuthTransportForTests('native', {
+    getItemAsync: async () => storedValue,
+    setItemAsync: async (_key, value) => {
+      storedValue = value;
+    },
+    deleteItemAsync: async () => {
+      storedValue = null;
+    },
+  });
+  assert.equal(await authTransport.markNativeLogoutPending(), true);
+
+  handler = (req, res) => {
+    assert.equal(req.url, '/api/v1/auth/login');
+    assert.equal(req.headers['x-auth-transport'], 'native');
+    assert.equal(req.headers['x-auth-token'], undefined);
+    json(
+      res,
+      200,
+      { userId: '52', fullName: 'Patient B', role: 'PATIENT', tcknRegistered: true },
+      { 'X-Auth-Token': 'new-patient-token' },
+    );
+  };
+
+  const result = await api.login({ email: 'patient-b@example.com', password: 'Example Password 2026' });
+  assert.equal(result.success, true);
+  assert.equal(storedValue, 'new-patient-token');
+  assert.equal(await authTransport.hasPendingNativeLogout(), false);
+});
+
+test('native session restoration continues when no logout is pending', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('native');
+  authTransport.setAuthTransportForTests('native', {
+    getItemAsync: async () => 'restorable-patient-token',
+    setItemAsync: async () => {},
+    deleteItemAsync: async () => {},
+  });
+  requests.length = 0;
+  handler = (req, res) => {
+    assert.equal(req.url, '/api/v1/auth/me');
+    assert.equal(req.headers['x-auth-token'], 'restorable-patient-token');
+    json(res, 200, {
+      userId: '53',
+      fullName: 'Restorable Patient',
+      role: 'PATIENT',
+      tcknRegistered: true,
+    });
+  };
+
+  const patient = await api.getCurrentSession();
+  assert.equal(patient.userId, '53');
+  assert.equal(await authTransport.hasPendingNativeLogout(), false);
+  assert.equal(requests.filter((request) => request.url === '/api/v1/auth/me').length, 1);
+});
+
+test('native restoration fails closed when SecureStore cannot read logout state', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('native', {
+    getItemAsync: async () => {
+      throw new Error('SecureStore read failed');
+    },
+    setItemAsync: async () => {},
+    deleteItemAsync: async () => {},
+  });
+  requests.length = 0;
+  handler = (_req, res) =>
+    json(res, 200, {
+      userId: '54',
+      fullName: 'Patient A',
+      role: 'PATIENT',
+      tcknRegistered: true,
+    });
+
+  await assert.rejects(
+    api.getCurrentSession(),
+    (error) => error.code === 'CONFIG_ERROR' && error.userMessage.includes('Oturum kapatılamadı'),
+  );
+  assert.equal(requests.some((request) => request.url === '/api/v1/auth/me'), false);
+});
+
+test('failed pending-logout persistence clears the local credential before any request', async () => {
+  authTransport.resetSessionGenerationForTests();
+  let storedToken = 'secure-store-failure-token';
+  authTransport.setAuthTransportForTests('native', {
+    getItemAsync: async () => storedToken,
+    setItemAsync: async () => {
+      throw new Error('SecureStore write failed');
+    },
+    deleteItemAsync: async () => {
+      storedToken = null;
+    },
+  });
+  requests.length = 0;
+  handler = (_req, res) => json(res, 204, null);
+
+  await assert.rejects(
+    api.logout(),
+    (error) => error.code === 'CONFIG_ERROR' && error.userMessage.includes('oturum bilgisi silindi'),
+  );
+  assert.equal(requests.some((request) => request.url === '/api/v1/auth/logout'), false);
+  assert.equal(await authTransport.hasPendingNativeLogout(), false);
+  assert.equal(await authTransport.getNativeAuthToken(), null);
 });
 
 test('old logout and login responses cannot clear or store credentials for a newer session', async () => {

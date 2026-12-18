@@ -4,12 +4,13 @@
 - **Task:** SCRUM-135
 - **Date recorded:** 18 December 2026
 - **Environment:** Local authentication-enabled backend, local HTTPS proxy, Expo web, and Expo Go on a physical iPhone
-- **Result:** All reported manual scenarios passed
+- **Result:** The original manual scenarios and both physical-iPhone logout retests passed. The initially observed offline-logout/restart failure and its client fix are documented below.
 
-The manual results below were confirmed by the integration tester. Automated
-results and local proxy/CORS checks were rerun while preparing this evidence.
-No passwords, raw TCKN values, session credentials, encryption keys, or
-certificate material are included.
+The original manual results below were confirmed by the integration tester.
+The additional failure and its successful manual retests are recorded in section 3.
+Automated results and local proxy/CORS checks were rerun while preparing this
+evidence. No passwords, raw TCKN values, session credentials, encryption keys,
+or certificate material are included.
 
 ## 1. Web integration scenarios
 
@@ -61,6 +62,46 @@ request remains reportable and retryable. The retest succeeded: logout returned
 `204`, and a subsequent `/api/v1/auth/me` request returned
 `401 UNAUTHENTICATED`. The iOS logout scenario passed after this correction.
 
+### Offline logout across application restart
+
+An additional physical-iPhone integration test requested during PR #22 review
+failed before the pending-logout change:
+
+1. Login succeeded.
+2. Network connectivity was removed.
+3. Logout cleared protected screens but the server request failed.
+4. Expo Go was closed before retrying logout.
+5. Connectivity was restored and Expo Go was reopened.
+6. The prior patient session was automatically restored.
+
+The cause was that the failed logout left the SecureStore credential in place,
+while logout intent existed only in memory. Application restart therefore
+treated the credential as eligible for ordinary session restoration.
+
+The client now persists the pending-logout marker atomically with the native
+credential before sending the server logout request. Restoration checks this
+state before `/api/v1/auth/me`; when logout is pending, it clears protected
+in-memory state and remains unauthenticated, while retaining the credential
+only for an explicit logout retry. A successful logout or confirmed
+`UNAUTHENTICATED` response clears the credential and marker. An explicit
+successful login replaces the old credential and clears the pending marker.
+SecureStore intent-write failures are surfaced and the client attempts to
+remove the local credential before allowing a future restoration.
+
+Automated coverage simulates an offline logout, resets in-memory state while
+preserving the SecureStore test data, verifies restoration does not request
+`/api/v1/auth/me`, and retries logout successfully. Additional cases cover
+normal native restoration, explicit sign-in replacing a pending credential,
+confirmed `UNAUTHENTICATED` cleanup, and SecureStore read/write failures.
+
+**Manual iPhone retests: PASSED.**
+
+- After offline logout failed, closing and reopening Expo Go with connectivity
+  restored kept the patient on Welcome with the pending-logout warning.
+  Retrying logout succeeded and cleared the warning.
+- Normal online logout succeeded; after closing and reopening Expo Go, the
+  previous session was not automatically restored.
+
 ## 4. Local HTTPS proxy and CORS
 
 Web testing used the local HTTPS origin `https://localhost:8443`. The
@@ -109,7 +150,7 @@ The following client suites passed during final verification:
 
 | Command | Result |
 |---|---|
-| `npm.cmd run test:authentication` | 15 passed, 0 failed |
+| `npm.cmd run test:authentication` | 21 passed, 0 failed |
 | `npm.cmd run test:medication-api` | 12 passed, 0 failed |
 | `npm.cmd run test:health-profile` | 8 passed, 0 failed |
 | `npm.cmd run test:medication-details` | 10 passed, 0 failed |
@@ -117,7 +158,7 @@ The following client suites passed during final verification:
 | `npm.cmd run lint` | Passed |
 | `node node_modules/typescript/bin/tsc --noEmit` | Passed |
 
-The five test suites reported 55 passing tests in total. Node emitted
+The five test suites reported 61 passing tests in total. Node emitted
 non-blocking module-type performance warnings in test output; all test commands
 exited successfully.
 

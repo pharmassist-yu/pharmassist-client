@@ -1,4 +1,5 @@
 const NATIVE_AUTH_TOKEN_KEY = 'pharmassist.native-auth-token';
+const NATIVE_PENDING_LOGOUT_PREFIX = 'pharmassist-pending-logout:v1:';
 let platformOverride: boolean | null = null;
 let credentialStoreOverride: {
   getItemAsync?: (key: string) => Promise<string | null>;
@@ -69,21 +70,98 @@ export async function getNativeAuthToken(): Promise<string | null> {
   }
   const generation = getSessionGeneration();
   try {
-    const store = await getSecureStore();
+    const result = await enqueueCredentialOperation(generation, async (store) => {
+      const getItem = store.getItemAsync;
+      if (!getItem) {
+        return null;
+      }
+      const storedValue = await getItem(NATIVE_AUTH_TOKEN_KEY);
+      return storedValue?.startsWith(NATIVE_PENDING_LOGOUT_PREFIX)
+        ? storedValue.slice(NATIVE_PENDING_LOGOUT_PREFIX.length)
+        : storedValue;
+    });
     if (!isSessionGenerationCurrent(generation)) {
       return null;
     }
-    const getItem = store.getItemAsync;
-    if (!getItem) {
-      return null;
-    }
-    const token = await getItem(NATIVE_AUTH_TOKEN_KEY);
+    const token = result ?? null;
     nativeCredentialError = null;
     return token?.trim() ? token : null;
   } catch {
     nativeCredentialError =
       'Güvenli oturum bilgisi okunamadı. Uygulamayı yeniden açıp tekrar deneyin.';
     return null;
+  }
+}
+
+export async function hasPendingNativeLogout(
+  generation = getSessionGeneration(),
+): Promise<boolean | null> {
+  if (!isNativeAuthPlatform()) {
+    return false;
+  }
+  try {
+    const result = await enqueueCredentialOperation(generation, async (store) => {
+      const getItem = store.getItemAsync;
+      if (!getItem) {
+        throw new Error('SecureStore read is unavailable.');
+      }
+      const storedValue = await getItem(NATIVE_AUTH_TOKEN_KEY);
+      return storedValue?.startsWith(NATIVE_PENDING_LOGOUT_PREFIX) ?? false;
+    });
+    if (!isSessionGenerationCurrent(generation)) {
+      return null;
+    }
+    if (result === null) {
+      throw new Error('Pending logout state could not be read.');
+    }
+    nativeCredentialError = null;
+    return result;
+  } catch {
+    nativeCredentialError =
+      'Oturum kapatılamadı. Güvenli çıkış durumu okunamadı; tekrar deneyin veya yeniden giriş yapın.';
+    return null;
+  }
+}
+
+export async function markNativeLogoutPending(
+  generation = getSessionGeneration(),
+): Promise<boolean> {
+  if (!isNativeAuthPlatform()) {
+    return true;
+  }
+  try {
+    const result = await enqueueCredentialOperation(generation, async (store) => {
+      const getItem = store.getItemAsync;
+      const setItem = store.setItemAsync;
+      if (!getItem || !setItem) {
+        throw new Error('SecureStore logout intent storage is unavailable.');
+      }
+      const storedValue = await getItem(NATIVE_AUTH_TOKEN_KEY);
+      if (!storedValue?.trim()) {
+        return false;
+      }
+      if (storedValue.startsWith(NATIVE_PENDING_LOGOUT_PREFIX)) {
+        return true;
+      }
+      await setItem(NATIVE_AUTH_TOKEN_KEY, `${NATIVE_PENDING_LOGOUT_PREFIX}${storedValue}`);
+      if (!isSessionGenerationCurrent(generation)) {
+        return false;
+      }
+      return true;
+    });
+    if (result !== true) {
+      if (isSessionGenerationCurrent(generation)) {
+        nativeCredentialError =
+          'Oturum kapatılamadı. Güvenli çıkış durumu kaydedilemedi; tekrar deneyin.';
+      }
+      return false;
+    }
+    nativeCredentialError = null;
+    return true;
+  } catch {
+    nativeCredentialError =
+      'Oturum kapatılamadı. Güvenli çıkış durumu kaydedilemedi; tekrar deneyin.';
+    return false;
   }
 }
 
