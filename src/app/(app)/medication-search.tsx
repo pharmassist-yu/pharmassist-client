@@ -35,6 +35,7 @@ import {
   validateMedicationSearchQuery,
 } from '@/services/medicationSearchValidation';
 import { isOCRAvailable } from '../../services/ocrAvailability';
+import { useAuth } from '@/contexts/AuthContext';
 
 type SearchState =
   | { status: 'idle' }
@@ -133,6 +134,7 @@ function getTagColors(tone: MedicationTagTone): {
 }
 
 export default function MedicationSearchScreen() {
+  const { reportActivity } = useAuth();
   const isDesktop = useIsDesktop();
   const { width } = useWindowDimensions();
   const isWideDesktop = isDesktop && width >= WIDE_CARD_BREAKPOINT;
@@ -270,6 +272,7 @@ export default function MedicationSearchScreen() {
   }, [searchState, sortBy]);
 
   const handleQueryChange = (nextText: string) => {
+    reportActivity();
     setQuery(nextText);
     abortActiveRequest();
     setIsSortMenuOpen(false);
@@ -294,6 +297,7 @@ export default function MedicationSearchScreen() {
   };
 
   const handleSubmitSearch = () => {
+    reportActivity();
     Keyboard.dismiss();
     void runSearch(query, filter, { resetSortOnComplete: true });
   };
@@ -309,6 +313,7 @@ export default function MedicationSearchScreen() {
   };
 
   const handleFilterChange = (nextFilter: MedicationSearchFilter) => {
+    reportActivity();
     if (nextFilter === filter) {
       return;
     }

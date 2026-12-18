@@ -89,7 +89,7 @@ interface AppShellProps {
 }
 
 export function AppShell({ children }: AppShellProps) {
-  const { signOut } = useAuth();
+  const { signOut, reportActivity } = useAuth();
   const isDesktop = useIsDesktop();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -99,6 +99,7 @@ export function AppShell({ children }: AppShellProps) {
   const isCompactSidebar = sidebarWidth === SIDEBAR_WIDTH_COMPACT;
 
   const handleNavigate = (href: Href) => {
+    reportActivity();
     if (pathname === href) {
       return;
     }
@@ -106,7 +107,7 @@ export function AppShell({ children }: AppShellProps) {
   };
 
   const handleLogout = () => {
-    signOut();
+    void signOut();
     router.replace('/welcome');
   };
 

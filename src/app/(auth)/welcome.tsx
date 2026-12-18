@@ -5,8 +5,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { PlaceholderCard } from '@/components/PlaceholderCard';
 import { Colors } from '@/constants/colors';
 import { FontSizes } from '@/constants/typography';
+import { useAuth } from '@/contexts/AuthContext';
 
 export default function WelcomeScreen() {
+  const { authFeedback, retryLogout } = useAuth();
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
@@ -15,6 +17,23 @@ export default function WelcomeScreen() {
             <Text style={styles.brand}>PharmAssist</Text>
             <Text style={styles.tagline}>İlaç Yönetimi ve Bilgilendirme</Text>
           </View>
+
+          {authFeedback ? (
+            <View style={styles.feedbackBlock}>
+              <Text accessibilityRole="alert" style={styles.feedbackText}>
+                {authFeedback}
+              </Text>
+              {authFeedback.includes('kapatılamadı') || authFeedback.includes('silinemedi') ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void retryLogout()}
+                  style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}
+                >
+                  <Text style={styles.retryButtonText}>Çıkış işlemini tekrar dene</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
 
           <PlaceholderCard
             icon="medical-outline"
@@ -84,6 +103,26 @@ const styles = StyleSheet.create({
   brandBlock: {
     alignItems: 'center',
     gap: 6,
+  },
+  feedbackBlock: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  feedbackText: {
+    color: Colors.danger,
+    fontSize: FontSizes.sm,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  retryButton: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  retryButtonText: {
+    color: Colors.primary,
+    fontSize: FontSizes.sm,
+    fontWeight: '600',
   },
   brand: {
     fontSize: FontSizes.xxl,

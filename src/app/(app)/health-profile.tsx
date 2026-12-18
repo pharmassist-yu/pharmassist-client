@@ -337,15 +337,40 @@ function RecordEditorModal({
 }
 
 export default function HealthProfileScreen() {
-  const { healthProfile, isAuthenticated, sessionId } = useAuth();
+  const { healthProfile, isAuthenticated, sessionId, signOut, tcknRegistered } = useAuth();
   if (!isAuthenticated || !healthProfile) {
     return null;
+  }
+  if (!tcknRegistered) {
+    return (
+      <View style={styles.tcknRestrictedContainer}>
+        <Text style={styles.tcknRestrictedTitle}>TCKN doğrulaması gerekli</Text>
+        <Text style={styles.tcknRestrictedText}>
+          Sağlık profiline erişebilmek için önce TCKN kaydınızı tamamlamanız gerekir.
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Çıkış Yap"
+          onPress={() => {
+            void signOut();
+            router.replace('/welcome');
+          }}
+          style={({ pressed }) => [
+            styles.tcknRestrictedLogoutButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Ionicons name="log-out-outline" size={18} color={Colors.danger} />
+          <Text style={styles.tcknRestrictedLogoutText}>Çıkış Yap</Text>
+        </Pressable>
+      </View>
+    );
   }
   return <HealthProfileForm key={sessionId} />;
 }
 
 function HealthProfileForm() {
-  const { signOut, healthProfile, updateHealthProfile } = useAuth();
+  const { signOut, healthProfile, updateHealthProfile, reportActivity } = useAuth();
   const isDesktop = useIsDesktop();
   const [profileDraft, setProfileDraft] = useState<PersonalHealthInformation>(
     () => healthProfile?.personalInformation ?? EMPTY_PERSONAL_INFORMATION,
@@ -372,6 +397,7 @@ function HealthProfileForm() {
   );
 
   const updateProfile = (key: keyof PersonalHealthInformation, value: string) => {
+    reportActivity();
     const updated = { ...profileDraft, [key]: value };
     if (key === 'sexId' && value === 'male') {
       updated.pregnancyStatusId = '';
@@ -406,6 +432,7 @@ function HealthProfileForm() {
   };
 
   const openRecordEditor = (nextEditor: RecordEditor) => {
+    reportActivity();
     Keyboard.dismiss();
     setEditor({
       ...nextEditor,
@@ -419,6 +446,7 @@ function HealthProfileForm() {
   };
 
   const handleEditorSave = () => {
+    reportActivity();
     if (!editor || editor.action === 'remove') {
       return;
     }
@@ -461,6 +489,7 @@ function HealthProfileForm() {
   };
 
   const handleEditorDelete = () => {
+    reportActivity();
     if (!editor || editor.action !== 'remove' || !editor.record) {
       return;
     }
@@ -502,7 +531,7 @@ function HealthProfileForm() {
   };
 
   const handleLogout = () => {
-    signOut();
+    void signOut();
     router.replace('/welcome');
   };
 
@@ -903,6 +932,42 @@ function HealthProfileForm() {
 }
 
 const styles = StyleSheet.create({
+  tcknRestrictedContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  tcknRestrictedTitle: {
+    marginBottom: 8,
+    fontSize: FontSizes.lg,
+    fontWeight: '700',
+    color: Colors.text,
+    textAlign: 'center',
+  },
+  tcknRestrictedText: {
+    maxWidth: 440,
+    fontSize: FontSizes.md,
+    color: Colors.textSecondary,
+    lineHeight: 22,
+    textAlign: 'center',
+  },
+  tcknRestrictedLogoutButton: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 10,
+    backgroundColor: Colors.dangerSoft,
+    paddingHorizontal: 16,
+    marginTop: 16,
+  },
+  tcknRestrictedLogoutText: {
+    color: Colors.danger,
+    fontSize: FontSizes.sm,
+    fontWeight: '600',
+  },
   keyboardAvoidingView: {
     flex: 1,
   },

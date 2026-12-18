@@ -1,6 +1,7 @@
 import { countGraphemes } from 'unicode-segmenter/grapheme';
 
 export const MIN_PASSWORD_LENGTH = 15;
+export const MAX_PASSWORD_LENGTH = 128;
 
 export interface RegistrationFormValues {
   fullName: string;
@@ -28,8 +29,13 @@ export function validateRegistration(values: RegistrationFormValues): Registrati
 
   if (!values.password) {
     errors.password = 'Şifre alanı zorunludur.';
-  } else if (countGraphemes(values.password) < MIN_PASSWORD_LENGTH) {
-    errors.password = `Şifre en az ${MIN_PASSWORD_LENGTH} karakter olmalıdır.`;
+  } else {
+    const passwordLength = countGraphemes(values.password.normalize('NFC'));
+    if (passwordLength < MIN_PASSWORD_LENGTH) {
+      errors.password = `Şifre en az ${MIN_PASSWORD_LENGTH} karakter olmalıdır.`;
+    } else if (passwordLength > MAX_PASSWORD_LENGTH) {
+      errors.password = `Şifre en fazla ${MAX_PASSWORD_LENGTH} karakter olmalıdır.`;
+    }
   }
 
   if (!values.passwordConfirmation) {

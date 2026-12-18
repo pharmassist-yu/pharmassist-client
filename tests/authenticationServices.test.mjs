@@ -1,0 +1,387 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import test, { after, before } from 'node:test';
+
+let server;
+let handler = (_req, _res) => {};
+let api;
+let authTransport;
+const requests = [];
+
+function json(res, status, body, headers = {}) {
+  res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
+  res.end(JSON.stringify(body));
+}
+
+before(async () => {
+  server = createServer((req, res) => {
+    requests.push({ url: req.url, method: req.method, headers: req.headers });
+    handler(req, res);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  process.env.EXPO_PUBLIC_API_URL = `http://127.0.0.1:${server.address().port}`;
+  api = await import('@/services/api');
+  authTransport = await import('@/services/authTransport');
+});
+
+after(() => {
+  authTransport.resetAuthTransportTestOverrides();
+  server.closeAllConnections?.();
+  server.close();
+});
+
+test('successful native registration and login use the native transport and SecureStore', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('native');
+  let storedToken = null;
+  authTransport.setAuthTransportForTests('native', {
+    getItemAsync: async () => storedToken,
+    setItemAsync: async (_key, value) => {
+      storedToken = value;
+    },
+    deleteItemAsync: async () => {
+      storedToken = null;
+    },
+  });
+  requests.length = 0;
+  handler = (req, res) => {
+    if (req.url === '/api/v1/auth/register') {
+      assert.equal(req.headers['x-auth-transport'], 'native');
+      return json(res, 201, { message: 'Kayıt başarılı.' });
+    }
+    if (req.url === '/api/v1/auth/login') {
+      assert.equal(req.headers['x-auth-transport'], 'native');
+      return json(
+        res,
+        200,
+        { userId: '42', fullName: 'Test Patient', role: 'PATIENT', tcknRegistered: true },
+        { 'X-Auth-Token': 'native-session-A' },
+      );
+    }
+  };
+
+  assert.deepEqual(
+    await api.register({ fullName: 'Test Patient', email: 'patient@example.com', password: 'Example Password 2026' }),
+    { success: true },
+  );
+  const login = await api.login({ email: 'patient@example.com', password: 'Example Password 2026' });
+  assert.equal(login.success, true);
+  assert.equal(login.patient.tcknRegistered, true);
+  assert.equal(storedToken, 'native-session-A');
+});
+
+test('duplicate registration and invalid credentials map to dedicated results', async () => {
+  authTransport.setAuthTransportForTests('native');
+  requests.length = 0;
+  handler = (req, res) => {
+    if (req.url === '/api/v1/auth/register') {
+      return json(res, 409, { code: 'REGISTRATION_CONFLICT', message: 'duplicate', field: null });
+    }
+    return json(res, 401, { code: 'INVALID_CREDENTIALS', message: 'invalid', field: null });
+  };
+
+  assert.deepEqual(
+    await api.register({ fullName: 'Test', email: 'existing@example.com', password: 'Example Password 2026' }),
+    { success: false, error: 'email-already-registered' },
+  );
+  assert.deepEqual(
+    await api.login({ email: 'wrong@example.com', password: 'wrong-password' }),
+    { success: false, error: 'invalid-credentials' },
+  );
+});
+
+test('network failures are reported as network errors', async () => {
+  authTransport.setAuthTransportForTests('native');
+  handler = (req, res) => {
+    req.socket.destroy();
+  };
+  await assert.rejects(
+    api.register({
+      fullName: 'Test',
+      email: 'network@example.com',
+      password: 'Example Password 2026',
+    }),
+    (error) => error.code === 'NETWORK_ERROR',
+  );
+});
+
+test('web login acquires CSRF before login and refreshes it after login', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('web');
+  requests.length = 0;
+  let csrfCallCount = 0;
+  handler = (req, res) => {
+    if (req.url === '/api/v1/auth/csrf') {
+      csrfCallCount += 1;
+      return json(
+        res,
+        200,
+        { headerName: 'X-CSRF-TOKEN', token: `csrf-${csrfCallCount}` },
+      );
+    }
+    if (req.url === '/api/v1/auth/login') {
+      assert.equal(req.headers['x-csrf-token'], 'csrf-1');
+      assert.equal(req.headers['x-auth-transport'], undefined);
+      assert.equal(req.headers['x-auth-token'], undefined);
+      return json(
+        res,
+        200,
+        { userId: '43', fullName: 'Web Patient', role: 'PATIENT', tcknRegistered: false },
+      );
+    }
+  };
+
+  const result = await api.login({ email: 'web@example.com', password: 'Example Password 2026' });
+  assert.equal(result.success, true);
+  assert.equal(result.patient.tcknRegistered, false);
+  assert.equal(csrfCallCount, 2);
+});
+
+test('web restored sessions acquire CSRF and session restoration rejects expiration', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('web');
+  requests.length = 0;
+  handler = (req, res) => {
+    if (req.url === '/api/v1/auth/csrf') {
+      return json(res, 200, { headerName: 'X-CSRF-TOKEN', token: 'restored-csrf' });
+    }
+    if (req.url === '/api/v1/auth/me') {
+      return json(res, 200, {
+        userId: '44',
+        fullName: 'Restored Patient',
+        email: 'restored@example.com',
+        role: 'PATIENT',
+        tcknRegistered: true,
+      });
+    }
+  };
+
+  const patient = await api.getCurrentSession();
+  assert.equal(patient.tcknRegistered, true);
+  const csrf = await api.acquireCsrf();
+  assert.equal(csrf, 'restored-csrf');
+  assert.ok(requests.some((request) => request.url === '/api/v1/auth/csrf'));
+
+  handler = (_req, res) =>
+    json(res, 401, { code: 'SESSION_EXPIRED', message: 'expired', field: null });
+  await assert.rejects(api.getCurrentSession(), (error) => error.status === 401);
+});
+
+test('successful logout revokes and clears credentials; failed logout remains retryable', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('native');
+  let storedToken = 'native-session-B';
+  authTransport.setAuthTransportForTests('native', {
+    getItemAsync: async () => storedToken,
+    setItemAsync: async (_key, value) => {
+      storedToken = value;
+    },
+    deleteItemAsync: async () => {
+      storedToken = null;
+    },
+  });
+
+  let releaseLogout;
+  const logoutRequestReceived = new Promise((resolve) => {
+    releaseLogout = resolve;
+  });
+  handler = (req, res) => {
+    releaseLogout({ req, res });
+  };
+  authTransport.advanceSessionGeneration();
+  const pendingLogout = api.logout();
+  const { req, res } = await logoutRequestReceived;
+  assert.equal(req.headers['x-auth-token'], 'native-session-B');
+  assert.equal(storedToken, 'native-session-B');
+  json(res, 204, null);
+  assert.equal(await pendingLogout, true);
+  assert.equal(storedToken, null);
+
+  storedToken = 'native-session-C';
+  handler = (_req, res) =>
+    json(res, 503, { code: 'AUTH_UNAVAILABLE', message: 'unavailable', field: null });
+  await assert.rejects(api.logout(), (error) => error.status === 503);
+  assert.equal(storedToken, 'native-session-C');
+});
+
+test('old logout and login responses cannot clear or store credentials for a newer session', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('native');
+  let storedToken = null;
+  authTransport.setAuthTransportForTests('native', {
+    getItemAsync: async () => storedToken,
+    setItemAsync: async (_key, value) => {
+      storedToken = value;
+    },
+    deleteItemAsync: async () => {
+      storedToken = null;
+    },
+  });
+
+  let resolveLogin;
+  handler = (req, res) => {
+    if (req.url === '/api/v1/auth/login') {
+      resolveLogin = () => json(
+        res,
+        200,
+        { userId: '45', fullName: 'Delayed Patient', role: 'PATIENT', tcknRegistered: false },
+        { 'X-Auth-Token': 'delayed-token' },
+      );
+    }
+  };
+
+  const oldLogin = api.login({ email: 'delayed@example.com', password: 'Example Password 2026' });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  authTransport.advanceSessionGeneration();
+  resolveLogin();
+  await assert.rejects(oldLogin, (error) => error instanceof api.ApiError);
+  assert.equal(storedToken, null);
+});
+
+test('an old logout response cannot clear credentials belonging to a subsequent login', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('native');
+  let storedToken = 'patient-A-token';
+  authTransport.setAuthTransportForTests('native', {
+    getItemAsync: async () => storedToken,
+    setItemAsync: async (_key, value) => {
+      storedToken = value;
+    },
+    deleteItemAsync: async () => {
+      storedToken = null;
+    },
+  });
+
+  let resolveLogout;
+  handler = (req, res) => {
+    if (req.url === '/api/v1/auth/logout') {
+      resolveLogout = () => json(res, 204, null);
+    }
+  };
+
+  const oldLogout = api.logout();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  authTransport.advanceSessionGeneration();
+  storedToken = 'patient-B-token';
+  resolveLogout();
+  assert.equal(await oldLogout, false);
+  assert.equal(storedToken, 'patient-B-token');
+});
+
+test('a delayed 401 from an older session does not invalidate the current session', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('native');
+  let storedToken = 'current-token';
+  let deleteCount = 0;
+  authTransport.setAuthTransportForTests('native', {
+    getItemAsync: async () => storedToken,
+    setItemAsync: async (_key, value) => {
+      storedToken = value;
+    },
+    deleteItemAsync: async () => {
+      deleteCount += 1;
+      storedToken = null;
+    },
+  });
+
+  let invalidateCount = 0;
+  const unsubscribe = api.subscribeSessionInvalid(() => {
+    invalidateCount += 1;
+  });
+  let resolveRequest;
+  handler = (_req, res) => {
+    resolveRequest = () => json(res, 401, {
+      code: 'UNAUTHENTICATED',
+      message: 'expired',
+      field: null,
+    });
+  };
+
+  const oldGeneration = authTransport.getSessionGeneration();
+  const oldRequest = api.apiRequest('/api/v1/auth/me', {
+    method: 'GET',
+    sessionGeneration: oldGeneration,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  authTransport.advanceSessionGeneration();
+  storedToken = 'new-session-token';
+  resolveRequest();
+  await assert.rejects(oldRequest, (error) => error.status === 401);
+  assert.equal(invalidateCount, 0);
+  assert.equal(deleteCount, 0);
+  assert.equal(storedToken, 'new-session-token');
+  unsubscribe();
+});
+
+test('a stale CSRF 403 response is not retried with a newer session', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('web');
+  let csrfAcquisitions = 0;
+  let resolveRequest;
+  handler = (req, res) => {
+    if (req.url === '/api/v1/auth/csrf') {
+      csrfAcquisitions += 1;
+      return json(res, 200, { headerName: 'X-CSRF-TOKEN', token: 'new-csrf' });
+    }
+    resolveRequest = () => json(res, 403, {
+      code: 'CSRF_INVALID',
+      message: 'stale',
+      field: null,
+    });
+  };
+
+  const staleGeneration = authTransport.getSessionGeneration();
+  const staleRequest = api.apiRequest('/api/v1/auth/activity', {
+    method: 'POST',
+    csrf: true,
+    sessionGeneration: staleGeneration,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  authTransport.advanceSessionGeneration();
+  resolveRequest();
+  await assert.rejects(staleRequest, (error) => error.status === 403);
+  assert.equal(csrfAcquisitions, 0);
+});
+
+test('a pending SecureStore write cannot overwrite a newly accepted account credential', async () => {
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('native');
+  let storedToken = null;
+  let resolveWrite;
+  let writeStarted = false;
+  authTransport.setAuthTransportForTests('native', {
+    getItemAsync: async () => storedToken,
+    setItemAsync: async (_key, value) => {
+      writeStarted = true;
+      await new Promise((resolve) => {
+        resolveWrite = () => {
+          storedToken = value;
+          resolve();
+        };
+      });
+    },
+    deleteItemAsync: async () => {
+      storedToken = null;
+    },
+  });
+
+  handler = (_req, res) => json(
+    res,
+    200,
+    { userId: '46', fullName: 'Pending Patient', role: 'PATIENT', tcknRegistered: false },
+    { 'X-Auth-Token': 'old-pending-token' },
+  );
+
+  const loginGeneration = authTransport.getSessionGeneration();
+  const loginPromise = api.login({
+    email: 'pending@example.com',
+    password: 'Example Password 2026',
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(writeStarted, true);
+  authTransport.advanceSessionGeneration();
+  resolveWrite();
+  await assert.rejects(loginPromise, (error) => error instanceof api.ApiError);
+  assert.equal(storedToken, null);
+  assert.equal(authTransport.isSessionGenerationCurrent(loginGeneration), false);
+});
