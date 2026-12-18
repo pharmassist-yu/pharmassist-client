@@ -1,16 +1,18 @@
 // Spike P-19a (SCRUM-122): developer-only proof of concept for Turkish speech recognition.
 // Not part of the production UI. Needs a development build (does not run in Expo Go).
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Redirect, router, type Href } from 'expo-router';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { SpeechRecognitionUnavailable } from '@/components/SpeechRecognitionUnavailable';
 import { Colors } from '@/constants/colors';
 import { CONTEXTUAL_STRINGS, SPEECH_VOCABULARY } from '@/constants/speechVocabulary';
 import { FontSizes } from '@/constants/typography';
 import { rankMatches, UNCERTAIN_THRESHOLD } from '@/services/speechMatching';
+import { isSpeechRecognitionAvailable } from '@/services/speechRecognitionAvailability';
 
 const LOCALE = 'tr-TR';
+type SpeechRecognitionPackage = typeof import('expo-speech-recognition');
 
 type Timing = {
   startedAt?: number;
@@ -20,6 +22,7 @@ type Timing = {
 };
 
 function SpeechPocScreenContent() {
+  const [speechRecognition, setSpeechRecognition] = useState<SpeechRecognitionPackage | null>(null);
   const [listening, setListening] = useState(false);
   const [partial, setPartial] = useState('');
   const [finalText, setFinalText] = useState('');
@@ -37,44 +40,72 @@ function SpeechPocScreenContent() {
     setLog((prev) => [`${new Date().toISOString().slice(11, 23)} ${line}`, ...prev].slice(0, 40));
   }, []);
 
-  useSpeechRecognitionEvent('start', () => {
-    setListening(true);
-    addLog('start');
-  });
-  useSpeechRecognitionEvent('speechend', () => addLog('speechend'));
-  useSpeechRecognitionEvent('end', () => {
-    setListening(false);
-    addLog('end');
-  });
-  useSpeechRecognitionEvent('result', (event) => {
-    const top = event.results[0];
-    if (!top) return;
-    const elapsed = t.current.start ? Date.now() - t.current.start : undefined;
-    if (!event.isFinal) {
-      setPartial(top.transcript);
-      if (!t.current.firstPartial && elapsed !== undefined) {
-        t.current.firstPartial = true;
-        setTiming((prev) => ({ ...prev, firstPartialMs: elapsed }));
-      }
+  useEffect(() => {
+    let active = true;
+    void import('expo-speech-recognition')
+      .then((module) => {
+        if (active) {
+          setSpeechRecognition(module);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setError('Konuşma tanıma modülü yüklenemedi.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!speechRecognition) {
       return;
     }
-    setFinalText(top.transcript);
-    setPartial('');
-    setConfidence(top.confidence ?? null);
-    setAlternatives(event.results.slice(1).map((r) => r.transcript));
-    setTiming((prev) => ({
-      ...prev,
-      finalMs: elapsed,
-      afterStopMs: t.current.stop ? Date.now() - t.current.stop : undefined,
-    }));
-    addLog(`final: "${top.transcript}" conf=${top.confidence?.toFixed(2) ?? 'n/a'}`);
-  });
-  useSpeechRecognitionEvent('error', (event) => {
-    // Typical codes: not-allowed, no-speech, network, language-not-supported, busy, audio-capture.
-    setError(`${event.error}: ${event.message}`);
-    setListening(false);
-    addLog(`error ${event.error} (${event.message})`);
-  });
+
+    const module = speechRecognition.ExpoSpeechRecognitionModule;
+    const subscriptions = [
+      module.addListener('start', () => {
+        setListening(true);
+        addLog('start');
+      }),
+      module.addListener('speechend', () => addLog('speechend')),
+      module.addListener('end', () => {
+        setListening(false);
+        addLog('end');
+      }),
+      module.addListener('result', (event) => {
+        const top = event.results[0];
+        if (!top) return;
+        const elapsed = t.current.start ? Date.now() - t.current.start : undefined;
+        if (!event.isFinal) {
+          setPartial(top.transcript);
+          if (!t.current.firstPartial && elapsed !== undefined) {
+            t.current.firstPartial = true;
+            setTiming((prev) => ({ ...prev, firstPartialMs: elapsed }));
+          }
+          return;
+        }
+        setFinalText(top.transcript);
+        setPartial('');
+        setConfidence(top.confidence ?? null);
+        setAlternatives(event.results.slice(1).map((result) => result.transcript));
+        setTiming((prev) => ({
+          ...prev,
+          finalMs: elapsed,
+          afterStopMs: t.current.stop ? Date.now() - t.current.stop : undefined,
+        }));
+        addLog(`final: "${top.transcript}" conf=${top.confidence?.toFixed(2) ?? 'n/a'}`);
+      }),
+      module.addListener('error', (event) => {
+        setError(`${event.error}: ${event.message}`);
+        setListening(false);
+        addLog(`error ${event.error} (${event.message})`);
+      }),
+    ];
+
+    return () => subscriptions.forEach((subscription) => subscription.remove());
+  }, [addLog, speechRecognition]);
 
   const matches = useMemo(
     () => (finalText ? rankMatches(finalText, SPEECH_VOCABULARY).slice(0, 3) : []),
@@ -82,8 +113,13 @@ function SpeechPocScreenContent() {
   );
 
   const handleCheckSupport = async () => {
+    if (!speechRecognition) {
+      setInfo(['Konuşma tanıma modülü yükleniyor.']);
+      return;
+    }
     const lines: string[] = [`Platform: ${Platform.OS}`];
     try {
+      const { ExpoSpeechRecognitionModule } = speechRecognition;
       lines.push(`isRecognitionAvailable: ${ExpoSpeechRecognitionModule.isRecognitionAvailable()}`);
       if (Platform.OS !== 'web') {
         lines.push(
@@ -103,6 +139,10 @@ function SpeechPocScreenContent() {
   };
 
   const handleStart = async () => {
+    if (!speechRecognition) {
+      setError('Konuşma tanıma modülü yükleniyor.');
+      return;
+    }
     setError(null);
     setPartial('');
     setFinalText('');
@@ -110,6 +150,7 @@ function SpeechPocScreenContent() {
     setAlternatives([]);
     setTiming({});
     t.current = {};
+    const { ExpoSpeechRecognitionModule } = speechRecognition;
     const permission = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
     if (!permission.granted) {
       setError(
@@ -134,8 +175,11 @@ function SpeechPocScreenContent() {
   };
 
   const handleStop = () => {
+    if (!speechRecognition) {
+      return;
+    }
     t.current.stop = Date.now();
-    ExpoSpeechRecognitionModule.stop();
+    speechRecognition.ExpoSpeechRecognitionModule.stop();
   };
 
   const best = matches[0];
@@ -285,6 +329,14 @@ export default function SpeechPocScreen() {
   // Developer-only screen: block direct navigation (URL or deep link) in production.
   if (!__DEV__) {
     return <Redirect href="/medication-search" />;
+  }
+  if (!isSpeechRecognitionAvailable()) {
+    return (
+      <SpeechRecognitionUnavailable
+        title="Sesli Arama Denemesi"
+        backFallback="/medication-search"
+      />
+    );
   }
   return <SpeechPocScreenContent />;
 }
