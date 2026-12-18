@@ -57,6 +57,7 @@
     "test:health-profile": "node --experimental-strip-types --test tests/healthProfileValidation.test.mjs",
     "test:medication-api": "node --experimental-strip-types --import ./tests/support/register-alias.mjs --test tests/medicationApiIntegration.test.mjs",
     "test:authentication": "node --experimental-strip-types --import ./tests/support/register-alias.mjs --test tests/authenticationValidation.test.mjs tests/authenticationServices.test.mjs",
+    "test:tckn-registration": "node --experimental-strip-types --import ./tests/support/register-alias.mjs --test tests/tcknRegistration.test.mjs",
     "test:professional-preview": "node --experimental-strip-types --test tests/professionalPreview.test.mjs"
   },
   "private": true
