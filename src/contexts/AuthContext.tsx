@@ -264,7 +264,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
       setAuthFeedback(
         revoked
           ? null
-          : 'Sunucu oturumu kapatıldı ancak güvenli oturum bilgisi silinemedi. Cihazda tekrar giriş yapıp çıkış işlemini deneyin.',
+          : isNativeAuthPlatform()
+            ? 'Sunucu oturumu kapatıldı ancak güvenli oturum bilgisi silinemedi. Cihazda tekrar giriş yapıp çıkış işlemini deneyin.'
+            : 'Sunucu oturumu kapatıldı ancak bekleyen çıkış durumu tarayıcıdan silinemedi. Tarayıcı depolama ayarlarını kontrol edip çıkış işlemini tekrar deneyin.',
       );
     } catch (error) {
       const message =

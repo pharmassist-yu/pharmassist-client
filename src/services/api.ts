@@ -1,13 +1,16 @@
 import {
   advanceSessionGeneration,
+  clearWebLogoutPending,
   clearNativeAuthToken,
   consumeNativeCredentialError,
   getNativeAuthToken,
   getSessionGeneration,
   hasPendingNativeLogout,
+  hasPendingWebLogout,
   isNativeAuthPlatform,
   isSessionGenerationCurrent,
   markNativeLogoutPending,
+  markWebLogoutPending,
   setNativeAuthToken,
 } from '@/services/authTransport';
 
@@ -497,6 +500,21 @@ export async function login(input: LoginRequest): Promise<LoginResult> {
           userMessage: 'Giriş işlemi iptal edildi. Lütfen yeniden deneyin.',
         });
       }
+      const pendingLogout = hasPendingWebLogout();
+      if (pendingLogout === null) {
+        throw new ApiError('Unable to verify pending web logout state after login.', {
+          code: 'CONFIG_ERROR',
+          userMessage:
+            'Bekleyen çıkış durumu doğrulanamadı. Tarayıcı depolama ayarlarını kontrol edip tekrar deneyin.',
+        });
+      }
+      if (pendingLogout && !clearWebLogoutPending(loginGeneration)) {
+        throw new ApiError('Unable to clear pending web logout state after login.', {
+          code: 'CONFIG_ERROR',
+          userMessage:
+            'Giriş başarılı ancak bekleyen çıkış durumu tarayıcıdan silinemedi. Lütfen tekrar deneyin.',
+        });
+      }
       advanceSessionGeneration();
     }
 
@@ -544,6 +562,28 @@ export async function getCurrentSession(
         userMessage:
           credentialError ??
           'Oturum kapatılamadı. Güvenli çıkış durumu doğrulanamadı; tekrar deneyin veya yeniden giriş yapın.',
+      });
+    }
+  } else {
+    const pendingLogout = hasPendingWebLogout();
+    if (!isSessionGenerationCurrent(sessionGeneration)) {
+      throw new ApiError('Session restoration belongs to a superseded session.', {
+        code: 'CONFIG_ERROR',
+        userMessage: 'Oturum doğrulaması iptal edildi.',
+      });
+    }
+    if (pendingLogout === true) {
+      throw new ApiError('Web session restoration is blocked by a pending logout.', {
+        code: 'PENDING_LOGOUT',
+        userMessage:
+          'Önceki oturum kapatılamadı. Bağlantıyı kontrol edip çıkış işlemini tekrar deneyin veya yeniden giriş yapın.',
+      });
+    }
+    if (pendingLogout === null) {
+      throw new ApiError('Unable to verify pending web logout state.', {
+        code: 'CONFIG_ERROR',
+        userMessage:
+          'Bekleyen çıkış durumu doğrulanamadı. Tarayıcı depolama ayarlarını kontrol edip tekrar deneyin.',
       });
     }
   }
@@ -612,6 +652,15 @@ export async function logout(
               'Oturum kapatılamadı. Güvenli oturum bilgisi silinemedi; tekrar deneyin.',
         });
       }
+    } else if (!markWebLogoutPending(logoutGeneration)) {
+      if (!isSessionGenerationCurrent(logoutGeneration)) {
+        return false;
+      }
+      throw new ApiError('Failed to persist web logout intent.', {
+        code: 'CONFIG_ERROR',
+        userMessage:
+          'Çıkış isteği gönderilemedi. Bekleyen çıkış durumu tarayıcıya kaydedilemedi; tarayıcı depolamasını etkinleştirip tekrar deneyin.',
+      });
     }
     await apiRequest<unknown>('/api/v1/auth/logout', {
       method: 'POST',
@@ -623,9 +672,13 @@ export async function logout(
       return false;
     }
     const credentialCleared = await clearNativeAuthToken(logoutGeneration);
+    if (!isSessionGenerationCurrent(logoutGeneration)) {
+      return false;
+    }
+    const logoutIntentCleared = clearWebLogoutPending(logoutGeneration);
     clearWebCsrf();
     advanceSessionGeneration();
-    return credentialCleared;
+    return credentialCleared && logoutIntentCleared;
   } catch (error) {
     if (
       error instanceof ApiError &&
@@ -634,6 +687,9 @@ export async function logout(
     ) {
       const credentialCleared = await clearNativeAuthToken(logoutGeneration);
       if (!credentialCleared || !isSessionGenerationCurrent(logoutGeneration)) {
+        return false;
+      }
+      if (!clearWebLogoutPending(logoutGeneration)) {
         return false;
       }
       clearWebCsrf();

@@ -4,7 +4,7 @@
 - **Task:** SCRUM-135
 - **Date recorded:** 18 December 2026
 - **Environment:** Local authentication-enabled backend, local HTTPS proxy, Expo web, and Expo Go on a physical iPhone
-- **Result:** The original manual scenarios and both physical-iPhone logout retests passed. The initially observed offline-logout/restart failure and its client fix are documented below.
+- **Result:** The original manual scenarios, both physical-iPhone logout retests, and the browser-automated web offline-logout retest passed. The initially observed web failure and its client fix are documented below.
 
 The original manual results below were confirmed by the integration tester.
 The additional failure and its successful manual retests are recorded in section 3.
@@ -102,7 +102,34 @@ confirmed `UNAUTHENTICATED` cleanup, and SecureStore read/write failures.
 - Normal online logout succeeded; after closing and reopening Expo Go, the
   previous session was not automatically restored.
 
-## 4. Local HTTPS proxy and CORS
+## 4. Web offline logout across browser refresh
+
+The reviewer-requested scenario was reproduced and retested using browser
+automation against the local authentication backend through
+`https://localhost:8443`, with a synthetic web account:
+
+1. Before the fix, the browser was taken offline and logout failed with
+   `net::ERR_INTERNET_DISCONNECTED`.
+2. After connectivity was restored and the page refreshed, the client called
+   `/api/v1/auth/me`, received `200`, and restored the patient at `/home`.
+3. After the fix, repeating the offline logout and refreshing online kept the
+   browser at `/welcome` with the pending-logout warning. No `/api/v1/auth/me`
+   request was made, so the existing HttpOnly cookie could not restore
+   protected UI.
+4. Retrying logout from the warning acquired fresh CSRF information, retried
+   the rejected CSRF request, and received `204` from logout. A subsequent
+   `/api/v1/auth/me` returned `401`, confirming the server session was revoked.
+
+The web client now persists only a fixed non-sensitive logout marker in
+same-origin browser storage before requesting logout. It stores no session
+cookie, CSRF token, or patient identifier. Restoration checks the marker before
+calling `/api/v1/auth/me`; the marker is cleared after successful logout,
+confirmed unauthenticated logout, or a successful explicit login. Existing
+HttpOnly cookie and CSRF controls were not changed. Browser-storage access
+failures are reported and block session restoration or sending a logout request
+without a persisted intent.
+
+## 5. Local HTTPS proxy and CORS
 
 Web testing used the local HTTPS origin `https://localhost:8443`. The
 development reverse proxy forwarded `/api/*` and `/actuator/*` to Spring Boot
@@ -128,7 +155,7 @@ in this repository.
 Proxy setup and cleanup instructions are in
 [local-auth-proxy.md](./local-auth-proxy.md).
 
-## 5. Expo Go speech module compatibility
+## 6. Expo Go speech module compatibility
 
 The speech experiment routes imported `ExpoSpeechRecognition` during module
 initialization, which caused an uncaught native-module error in Expo Go and
@@ -144,13 +171,13 @@ Related implementation:
 - [speech-poc.tsx](<../src/app/(app)/speech-poc.tsx>)
 - [SpeechRecognitionUnavailable.tsx](../src/components/SpeechRecognitionUnavailable.tsx)
 
-## 6. Automated verification
+## 7. Automated verification
 
 The following client suites passed during final verification:
 
 | Command | Result |
 |---|---|
-| `npm.cmd run test:authentication` | 21 passed, 0 failed |
+| `npm.cmd run test:authentication` | 24 passed, 0 failed |
 | `npm.cmd run test:medication-api` | 12 passed, 0 failed |
 | `npm.cmd run test:health-profile` | 8 passed, 0 failed |
 | `npm.cmd run test:medication-details` | 10 passed, 0 failed |
@@ -158,11 +185,11 @@ The following client suites passed during final verification:
 | `npm.cmd run lint` | Passed |
 | `node node_modules/typescript/bin/tsc --noEmit` | Passed |
 
-The five test suites reported 61 passing tests in total. Node emitted
+The five test suites reported 64 passing tests in total. Node emitted
 non-blocking module-type performance warnings in test output; all test commands
 exited successfully.
 
-## 7. Scope and limitations
+## 8. Scope and limitations
 
 - Staging testing was not performed.
 - Android runtime testing was not performed.

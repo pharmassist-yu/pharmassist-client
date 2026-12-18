@@ -1,11 +1,14 @@
 const NATIVE_AUTH_TOKEN_KEY = 'pharmassist.native-auth-token';
 const NATIVE_PENDING_LOGOUT_PREFIX = 'pharmassist-pending-logout:v1:';
+const WEB_PENDING_LOGOUT_KEY = 'pharmassist.pending-logout.v1';
 let platformOverride: boolean | null = null;
 let credentialStoreOverride: {
   getItemAsync?: (key: string) => Promise<string | null>;
   setItemAsync?: (key: string, value: string) => Promise<void>;
   deleteItemAsync?: (key: string) => Promise<void>;
 } | null = null;
+type WebLogoutStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+let webLogoutStorageOverride: WebLogoutStorage | null = null;
 let nativeCredentialError: string | null = null;
 let sessionGeneration = 0;
 let credentialOperationQueue: Promise<unknown> = Promise.resolve();
@@ -45,6 +48,17 @@ export const isNativeAuthPlatform = () =>
   platformOverride ??
   (typeof navigator !== 'undefined' && navigator.product === 'ReactNative');
 
+function getWebLogoutStorage(): WebLogoutStorage | null {
+  if (webLogoutStorageOverride) {
+    return webLogoutStorageOverride;
+  }
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function setAuthTransportForTests(
   platform: 'native' | 'web',
   store?: {
@@ -52,16 +66,76 @@ export function setAuthTransportForTests(
     setItemAsync?: (key: string, value: string) => Promise<void>;
     deleteItemAsync?: (key: string) => Promise<void>;
   },
+  webLogoutStorage?: WebLogoutStorage,
 ): void {
   platformOverride = platform === 'native';
   credentialStoreOverride = store ?? null;
+  webLogoutStorageOverride = webLogoutStorage ?? null;
   nativeCredentialError = null;
 }
 
 export function resetAuthTransportTestOverrides(): void {
   platformOverride = null;
   credentialStoreOverride = null;
+  webLogoutStorageOverride = null;
   nativeCredentialError = null;
+}
+
+export function hasPendingWebLogout(): boolean | null {
+  if (isNativeAuthPlatform()) {
+    return false;
+  }
+  const storage = getWebLogoutStorage();
+  if (!storage) {
+    return null;
+  }
+  try {
+    return storage.getItem(WEB_PENDING_LOGOUT_KEY) !== null;
+  } catch {
+    return null;
+  }
+}
+
+export function markWebLogoutPending(generation = getSessionGeneration()): boolean {
+  if (isNativeAuthPlatform()) {
+    return true;
+  }
+  if (!isSessionGenerationCurrent(generation)) {
+    return false;
+  }
+  const storage = getWebLogoutStorage();
+  if (!storage) {
+    return false;
+  }
+  try {
+    storage.setItem(WEB_PENDING_LOGOUT_KEY, '1');
+    return (
+      isSessionGenerationCurrent(generation) && storage.getItem(WEB_PENDING_LOGOUT_KEY) === '1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function clearWebLogoutPending(generation = getSessionGeneration()): boolean {
+  if (isNativeAuthPlatform()) {
+    return true;
+  }
+  if (!isSessionGenerationCurrent(generation)) {
+    return false;
+  }
+  const storage = getWebLogoutStorage();
+  if (!storage) {
+    return false;
+  }
+  try {
+    storage.removeItem(WEB_PENDING_LOGOUT_KEY);
+    return (
+      isSessionGenerationCurrent(generation) && storage.getItem(WEB_PENDING_LOGOUT_KEY) === null
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function getNativeAuthToken(): Promise<string | null> {

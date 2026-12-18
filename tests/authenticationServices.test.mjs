@@ -13,6 +13,22 @@ function json(res, status, body, headers = {}) {
   res.end(JSON.stringify(body));
 }
 
+function createWebLogoutStorage(initial = {}) {
+  const values = new Map(Object.entries(initial));
+  return {
+    values,
+    getItem(key) {
+      return values.has(key) ? values.get(key) : null;
+    },
+    setItem(key, value) {
+      values.set(key, value);
+    },
+    removeItem(key) {
+      values.delete(key);
+    },
+  };
+}
+
 before(async () => {
   server = createServer((req, res) => {
     requests.push({ url: req.url, method: req.method, headers: req.headers });
@@ -107,7 +123,7 @@ test('network failures are reported as network errors', async () => {
 
 test('web login acquires CSRF before login and refreshes it after login', async () => {
   authTransport.resetSessionGenerationForTests();
-  authTransport.setAuthTransportForTests('web');
+  authTransport.setAuthTransportForTests('web', undefined, createWebLogoutStorage());
   requests.length = 0;
   let csrfCallCount = 0;
   handler = (req, res) => {
@@ -139,7 +155,7 @@ test('web login acquires CSRF before login and refreshes it after login', async 
 
 test('web restored sessions acquire CSRF and session restoration rejects expiration', async () => {
   authTransport.resetSessionGenerationForTests();
-  authTransport.setAuthTransportForTests('web');
+  authTransport.setAuthTransportForTests('web', undefined, createWebLogoutStorage());
   requests.length = 0;
   handler = (req, res) => {
     if (req.url === '/api/v1/auth/csrf') {
@@ -364,6 +380,135 @@ test('native restoration fails closed when SecureStore cannot read logout state'
   assert.equal(requests.some((request) => request.url === '/api/v1/auth/me'), false);
 });
 
+test('web offline logout survives restart, blocks restoration, and clears after retry', async () => {
+  authTransport.resetSessionGenerationForTests();
+  api.clearWebCsrf();
+  const storage = createWebLogoutStorage();
+  authTransport.setAuthTransportForTests('web', undefined, storage);
+  let failLogout = true;
+  requests.length = 0;
+  handler = (req, res) => {
+    if (req.url === '/api/v1/auth/csrf') {
+      return json(res, 200, { headerName: 'X-CSRF-TOKEN', token: 'web-logout-csrf' });
+    }
+    if (req.url === '/api/v1/auth/logout' && failLogout) {
+      req.socket.destroy();
+      return;
+    }
+    if (req.url === '/api/v1/auth/logout') {
+      return json(res, 204, null);
+    }
+    if (req.url === '/api/v1/auth/me') {
+      return json(res, 200, {
+        userId: '55',
+        fullName: 'Web Patient',
+        role: 'PATIENT',
+        tcknRegistered: false,
+      });
+    }
+  };
+
+  await api.acquireCsrf();
+  requests.length = 0;
+  await assert.rejects(api.logout(), (error) => error.code === 'NETWORK_ERROR');
+  assert.deepEqual([...storage.values.values()], ['1']);
+  assert.equal(requests.filter((request) => request.url === '/api/v1/auth/logout').length, 1);
+
+  api.clearWebCsrf();
+  authTransport.resetSessionGenerationForTests();
+  authTransport.setAuthTransportForTests('web', undefined, storage);
+  requests.length = 0;
+  await assert.rejects(api.getCurrentSession(), (error) => error.code === 'PENDING_LOGOUT');
+  assert.equal(
+    requests.some((request) => request.url === '/api/v1/auth/me'),
+    false,
+  );
+
+  failLogout = false;
+  assert.equal(await api.logout(), true);
+  assert.equal(storage.values.size, 0);
+
+  handler = (_req, res) =>
+    json(res, 401, { code: 'UNAUTHENTICATED', message: 'revoked', field: null });
+  await assert.rejects(api.getCurrentSession(), (error) => error.status === 401);
+  assert.equal(
+    requests.some((request) => request.url === '/api/v1/auth/me'),
+    true,
+  );
+});
+
+test('web pending logout is cleared only after an explicit successful login', async () => {
+  authTransport.resetSessionGenerationForTests();
+  api.clearWebCsrf();
+  const storage = createWebLogoutStorage();
+  authTransport.setAuthTransportForTests('web', undefined, storage);
+  assert.equal(authTransport.markWebLogoutPending(), true);
+  let csrfCount = 0;
+  let loginSucceeds = false;
+  handler = (req, res) => {
+    if (req.url === '/api/v1/auth/csrf') {
+      csrfCount += 1;
+      return json(res, 200, { headerName: 'X-CSRF-TOKEN', token: `login-csrf-${csrfCount}` });
+    }
+    if (req.url === '/api/v1/auth/login') {
+      if (!loginSucceeds) {
+        return json(res, 401, {
+          code: 'INVALID_CREDENTIALS',
+          message: 'invalid',
+          field: null,
+        });
+      }
+      return json(res, 200, {
+        userId: '56',
+        fullName: 'Explicit Login Patient',
+        role: 'PATIENT',
+        tcknRegistered: false,
+      });
+    }
+  };
+
+  const invalidLogin = await api.login({
+    email: 'web@example.com',
+    password: 'wrong-password',
+  });
+  assert.deepEqual(invalidLogin, { success: false, error: 'invalid-credentials' });
+  assert.equal(storage.values.size, 1);
+
+  loginSucceeds = true;
+  const successfulLogin = await api.login({
+    email: 'web@example.com',
+    password: 'Example Password 2026',
+  });
+  assert.equal(successfulLogin.success, true);
+  assert.equal(storage.values.size, 0);
+});
+
+test('web storage errors fail closed without restoring or requesting logout', async () => {
+  authTransport.resetSessionGenerationForTests();
+  api.clearWebCsrf();
+  authTransport.setAuthTransportForTests('web', undefined, {
+    getItem() {
+      throw new Error('browser storage unavailable');
+    },
+    setItem() {
+      throw new Error('browser storage unavailable');
+    },
+    removeItem() {
+      throw new Error('browser storage unavailable');
+    },
+  });
+  requests.length = 0;
+  handler = (_req, res) => json(res, 204, null);
+
+  await assert.rejects(api.getCurrentSession(), (error) => error.code === 'CONFIG_ERROR');
+  await assert.rejects(
+    api.logout(),
+    (error) =>
+      error.code === 'CONFIG_ERROR' && error.userMessage.includes('tarayıcıya kaydedilemedi'),
+  );
+  assert.equal(requests.length, 0);
+});
+
 test('failed pending-logout persistence clears the local credential before any request', async () => {
   authTransport.resetSessionGenerationForTests();
   let storedToken = 'secure-store-failure-token';
@@ -499,7 +644,7 @@ test('a delayed 401 from an older session does not invalidate the current sessio
 
 test('a stale CSRF 403 response is not retried with a newer session', async () => {
   authTransport.resetSessionGenerationForTests();
-  authTransport.setAuthTransportForTests('web');
+  authTransport.setAuthTransportForTests('web', undefined, createWebLogoutStorage());
   let csrfAcquisitions = 0;
   let resolveRequest;
   handler = (req, res) => {
