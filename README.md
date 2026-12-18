@@ -35,7 +35,9 @@ On Windows PowerShell, use `Copy-Item .env.example .env`.
 - **Web on the same computer:** Keep `EXPO_PUBLIC_API_URL=http://localhost:8080`.
 - **Android or iPhone on the same Wi-Fi:** Replace `localhost` with the backend computer's local IP address. For example, use `EXPO_PUBLIC_API_URL=http://192.168.1.42:8080` if that is its address.
 
-Use the base URL without an `/api` suffix. Restart Expo after changing `.env`. Keep secrets out of `EXPO_PUBLIC_*` variables because Expo includes their values in the client bundle. You can open the screens and try mock registration before the backend is available.
+Use the base URL without an `/api` suffix. Restart Expo after changing `.env`. Keep secrets out of `EXPO_PUBLIC_*` variables because Expo includes their values in the client bundle. Authentication is available only when the configured backend implements the SCRUM-132 contract.
+For local web authentication testing with the required HTTPS same-origin setup, follow
+[the temporary local authentication proxy guide](./docs/local-auth-proxy.md).
 
 ## Run the client
 
@@ -138,14 +140,10 @@ Checks run for this change:
   `src/services/medicationSearch.ts`, `src/services/medicationSearchValidation.ts`, and
   `tsconfig.json`. Changed files pass the targeted Prettier check.
 
-## Mock login
+## Authentication
 
-The login screen currently uses a fictional in-memory test account:
-
-- **Email:** `test@pharmassist.test`
-- **Password:** `PharmAssist123!`
-
-The mock authentication service returns a fake token for this account. The session
-exists only in application memory and is cleared on logout or app restart; persistent
-authentication and secure token storage are intentionally deferred.
+The client uses the backend `/api/v1/auth` contract. Native Android and iOS sessions use Expo
+SecureStore and `X-Auth-Token`. Web sessions use the backend HttpOnly session cookie and require
+same-origin HTTPS or same-site subdomains, credentialed requests, and the `X-CSRF-TOKEN` header.
+No authentication credential is stored in localStorage or sessionStorage.
 

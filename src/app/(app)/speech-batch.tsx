@@ -4,11 +4,7 @@
 import { useRef, useState } from 'react';
 import { Redirect } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
-import {
-  AudioEncodingAndroid,
-  ExpoSpeechRecognitionModule,
-  type ExpoSpeechRecognitionOptions,
-} from 'expo-speech-recognition';
+import type { ExpoSpeechRecognitionOptions } from 'expo-speech-recognition';
 import {
   Platform,
   Pressable,
@@ -23,6 +19,8 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { Colors } from '@/constants/colors';
 import { CONTEXTUAL_STRINGS } from '@/constants/speechVocabulary';
 import { FontSizes } from '@/constants/typography';
+import { isSpeechRecognitionAvailable } from '@/services/speechRecognitionAvailability';
+import { SpeechRecognitionUnavailable } from '@/components/SpeechRecognitionUnavailable';
 
 const LOCALE = 'tr-TR';
 const TIMEOUT_MS = 30000;
@@ -32,7 +30,13 @@ const csvCell = (value: string) =>
 
 type FileResult = { text: string; ms: number; note: string };
 
-function transcribeFile(uri: string, useHints: boolean, onDevice: boolean): Promise<FileResult> {
+async function transcribeFile(
+  uri: string,
+  useHints: boolean,
+  onDevice: boolean,
+): Promise<FileResult> {
+  const { AudioEncodingAndroid, ExpoSpeechRecognitionModule } =
+    await import('expo-speech-recognition');
   return new Promise((resolve) => {
     const startedAt = Date.now();
     let text = '';
@@ -107,6 +111,7 @@ function SpeechBatchScreenContent() {
   };
 
   const run = async () => {
+    const { ExpoSpeechRecognitionModule } = await import('expo-speech-recognition');
     const permission = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
     if (!permission.granted) {
       setProgress('Permission not granted (the recognizer needs it even for files).');
@@ -240,6 +245,14 @@ export default function SpeechBatchScreen() {
   // Developer-only screen: block direct navigation (URL or deep link) in production.
   if (!__DEV__) {
     return <Redirect href="/medication-search" />;
+  }
+  if (!isSpeechRecognitionAvailable()) {
+    return (
+      <SpeechRecognitionUnavailable
+        title="Toplu Ses Testi"
+        backFallback="/medication-search"
+      />
+    );
   }
   return <SpeechBatchScreenContent />;
 }

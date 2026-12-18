@@ -17,6 +17,7 @@
     "expo-image-picker": "~58.0.10",
     "expo-linking": "~58.0.17",
     "expo-router": "~58.0.32",
+    "expo-secure-store": "^58.0.4",
     "expo-speech-recognition": "~58.2.0",
     "expo-splash-screen": "~58.0.14",
     "expo-status-bar": "~58.0.5",
@@ -45,6 +46,7 @@
   },
   "scripts": {
     "start": "expo start",
+    "dev:auth-proxy": "node scripts/auth-dev-proxy.mjs",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
@@ -54,6 +56,7 @@
     "test:medication-details": "node --experimental-strip-types --test tests/medicationDetails.test.mjs",
     "test:health-profile": "node --experimental-strip-types --test tests/healthProfileValidation.test.mjs",
     "test:medication-api": "node --experimental-strip-types --import ./tests/support/register-alias.mjs --test tests/medicationApiIntegration.test.mjs",
+    "test:authentication": "node --experimental-strip-types --import ./tests/support/register-alias.mjs --test tests/authenticationValidation.test.mjs tests/authenticationServices.test.mjs",
     "test:professional-preview": "node --experimental-strip-types --test tests/professionalPreview.test.mjs"
   },
   "private": true

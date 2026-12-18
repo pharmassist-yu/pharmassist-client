@@ -17,7 +17,7 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { Colors } from '@/constants/colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { FontSizes } from '@/constants/typography';
-import { login } from '@/services/api';
+import { ApiError, login } from '@/services/api';
 import {
   validateLogin,
   type LoginFieldErrors,
@@ -70,10 +70,22 @@ export default function LoginScreen() {
         return;
       }
 
-      signIn(result.token);
+      signIn(result.patient);
       router.replace('/home');
-    } catch {
-      setFeedback('Giriş sırasında bir hata oluştu. Lütfen tekrar deneyin.');
+    } catch (error) {
+      if (error instanceof ApiError) {
+        if (error.status === 429) {
+          setFeedback('Çok fazla giriş denemesi yapıldı. Lütfen daha sonra tekrar deneyin.');
+        } else if (error.status === 503) {
+          setFeedback('Kimlik doğrulama hizmeti şu anda kullanılamıyor.');
+        } else if (error.code === 'NETWORK_ERROR' || error.code === 'TIMEOUT') {
+          setFeedback(error.userMessage);
+        } else {
+          setFeedback('Giriş sırasında beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.');
+        }
+      } else {
+        setFeedback('Giriş sırasında beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.');
+      }
     } finally {
       setIsSubmitting(false);
     }

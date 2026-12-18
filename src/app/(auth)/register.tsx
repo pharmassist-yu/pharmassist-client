@@ -16,7 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Colors } from '@/constants/colors';
 import { FontSizes } from '@/constants/typography';
-import { register } from '@/services/api';
+import { ApiError, register } from '@/services/api';
 import {
   MIN_PASSWORD_LENGTH,
   type RegistrationFieldErrors,
@@ -78,13 +78,28 @@ export default function RegisterScreen() {
         setIsPasswordVisible(false);
         setIsPasswordConfirmationVisible(false);
       } else {
-        setFeedback({ message: 'Bu e-posta adresi zaten kayıtlı.', success: false });
+        setFeedback({
+          message: 'Bu e-posta adresi zaten kayıtlı veya kayıt tamamlanamadı.',
+          success: false,
+        });
       }
-    } catch {
-      setFeedback({
-        message: 'Kayıt sırasında bir hata oluştu. Lütfen tekrar deneyin.',
-        success: false,
-      });
+    } catch (error) {
+      if (error instanceof ApiError) {
+        const message =
+          error.status === 429
+            ? 'Çok fazla kayıt denemesi yapıldı. Lütfen daha sonra tekrar deneyin.'
+            : error.status === 503
+              ? 'Kimlik doğrulama hizmeti şu anda kullanılamıyor.'
+              : error.code === 'NETWORK_ERROR' || error.code === 'TIMEOUT'
+                ? error.userMessage
+                : 'Kayıt sırasında beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.';
+        setFeedback({ message, success: false });
+      } else {
+        setFeedback({
+          message: 'Kayıt sırasında beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.',
+          success: false,
+        });
+      }
     } finally {
       setIsSubmitting(false);
     }
