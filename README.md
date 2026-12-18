@@ -38,6 +38,8 @@ On Windows PowerShell, use `Copy-Item .env.example .env`.
 Use the base URL without an `/api` suffix. Restart Expo after changing `.env`. Keep secrets out of `EXPO_PUBLIC_*` variables because Expo includes their values in the client bundle. Authentication is available only when the configured backend implements the SCRUM-132 contract.
 For local web authentication testing with the required HTTPS same-origin setup, follow
 [the temporary local authentication proxy guide](./docs/local-auth-proxy.md).
+For the Vercel staging web deployment configuration and local fallback workflow, see
+[the staging web deployment guide](./docs/staging-web-deployment.md).
 
 ## Run the client
 
