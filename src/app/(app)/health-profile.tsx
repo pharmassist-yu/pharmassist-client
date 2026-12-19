@@ -348,7 +348,7 @@ export default function HealthProfileScreen() {
 }
 
 function HealthProfileForm() {
-  const { signOut, healthProfile, updateHealthProfile, reportActivity } = useAuth();
+  const { signOut, healthProfile, updateHealthProfile, reportActivity, tcknRegistered } = useAuth();
   const isDesktop = useIsDesktop();
   const [profileDraft, setProfileDraft] = useState<PersonalHealthInformation>(
     () => healthProfile?.personalInformation ?? EMPTY_PERSONAL_INFORMATION,
@@ -577,6 +577,21 @@ function HealthProfileForm() {
                         {profileErrors.email}
                       </Text>
                     )}
+                  </View>
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.fieldLabel}>TCKN Kayıt Durumu</Text>
+                    <View style={[styles.input, styles.datePickerButton]}>
+                      <Text style={styles.datePickerText}>
+                        {tcknRegistered ? 'Kayıtlı' : 'Kayıtlı değil'}
+                      </Text>
+                      {tcknRegistered && (
+                        <Ionicons
+                          name="checkmark-circle-outline"
+                          size={20}
+                          color={Colors.primary}
+                        />
+                      )}
+                    </View>
                   </View>
                   <View style={styles.fieldGroup}>
                     <Text style={styles.fieldLabel}>Doğum Tarihi</Text>

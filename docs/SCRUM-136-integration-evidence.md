@@ -74,3 +74,21 @@ All six existing project test scripts were run:
   scenarios; those results are reported by the integration tester above.
 - Android device/runtime integration testing was not performed.
 - Staging or production integration testing was not performed.
+## PR #23 Review Follow-up — 2026-12-19
+
+The Health Profile now displays the TCKN registration status using the backend-provided `tcknRegistered` flag. Only the registration status is displayed; no raw identifier is retrieved, displayed, or persisted.
+
+### Manual integration testing
+
+Tests were performed against the local backend using synthetic patient accounts on Web and a physical iPhone using Expo Go.
+
+| Scenario | Web | iOS |
+|---|---|---|
+| Successful registration opens Health Profile | PASS | PASS |
+| Registered status is displayed | PASS | PASS |
+| No raw identifier is displayed | PASS | PASS |
+| Registration form is skipped after logout and subsequent login | PASS | PASS |
+| Registration status remains visible after subsequent login | PASS | PASS |
+| Screen layout and alignment | PASS | PASS |
+
+Android runtime and staging tests were not performed.
