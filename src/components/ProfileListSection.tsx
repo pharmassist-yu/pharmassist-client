@@ -8,7 +8,7 @@ import {
 import { Colors } from '@/constants/colors';
 import { FontSizes } from '@/constants/typography';
 import {
-  emptyDoseDraft, INTERVAL_LABELS, isProfileRequestCurrent, loadAllergyOptions, loadDoseUnits, loadList,
+  catalogIdFromString, doseUnitNeedsReview, eligibleDoseUnits, emptyDoseDraft, INTERVAL_LABELS, isProfileRequestCurrent, loadAllergyOptions, loadDoseUnits, loadList,
   mutateProfileList, profileErrorMessage, searchProfileCatalog, validateCatalogSelection, validateDosage, WHO_ATTRIBUTION,
   type CatalogOption, type Dosage, type DoseDraft, type ListStatus, type ProfileEntry, type ProfileList,
   type ProfileRequest, type ProfileSection,
@@ -31,6 +31,7 @@ type Editor = {
   entry?: ProfileEntry;
   selected?: CatalogOption;
   dose: DoseDraft;
+  explicitUnit?: { id: string; code: string };
 };
 type CatalogState = { loading: boolean; options: CatalogOption[]; error: string | null };
 const EMPTY_CATALOG: CatalogState = { loading: false, options: [], error: null };
@@ -169,6 +170,7 @@ useEffect(() => {
     setSuccess(null); setError(null); setEditorError(null); setQuery('');
     setEditorRefreshed(false);
     setSearch(EMPTY_CATALOG); setSearched(false);
+    if (isMedication && action !== 'remove') void fetchCatalog('units');
     setEditor({
       action, entry,
       selected: entry ? { id: String(entry.catalogId), name: entryName(entry, catalog.options, section), code: entry.code ?? undefined, uri: entry.uri ?? undefined } : undefined,
@@ -202,6 +204,12 @@ useEffect(() => {
   const changeDose = (key: keyof DoseDraft, value: string) => {
     if (busyRef.current) return;
     setEditor((current) => current ? { ...current, dose: { ...current.dose, [key]: value } } : current);
+    setEditorError(null);
+  };
+  const selectDoseUnit = (option: CatalogOption) => {
+    if (busyRef.current) return;
+    setEditor((current) => current ? { ...current, dose: { ...current.dose, doseUnitId: option.id },
+      explicitUnit: { id: option.id, code: option.name } } : current);
     setEditorError(null);
   };
   const selectOption = (selected: CatalogOption) => {
@@ -239,16 +247,20 @@ useEffect(() => {
       const selection = validateCatalogSelection(editor.selected?.id, editor.selected ? [editor.selected] : [], isMedication ? [] : list.items, editor.entry?.entryId);
       if (!selection.valid) { setEditorError(selection.message); return; }
       let dosage: Dosage | undefined;
+      let expectedUnitCode: string | undefined;
       if (isMedication) {
-        const validation = validateDosage(editor.dose, units.options);
+        if (units.loading || units.error) { setEditorError('Güncel doz birimlerini yükleyip yeniden deneyin.'); return; }
+        const validation = validateDosage(editor.dose, units.options, editor.entry, editor.explicitUnit);
         if (!validation.valid) { setEditorError(validation.message); return; }
         dosage = validation.dosage;
+        expectedUnitCode = units.options.find((unit) => unit.id === String(validation.dosage.doseUnitId))?.name;
       }
-      const catalogId = Number(selection.record.id);
+      const catalogId = catalogIdFromString(selection.record.id);
+      if (catalogId === null) { setEditorError('Geçerli bir katalog kaydı seçin.'); return; }
       if (editor.action === 'edit' && editor.entry) {
-        mutation = { action: 'edit', entry: editor.entry, catalogId, dosage };
+        mutation = { action: 'edit', entry: editor.entry, catalogId, dosage, expectedUnitCode };
       } else {
-        mutation = { action: 'add', catalogId, dosage };
+        mutation = { action: 'add', catalogId, dosage, expectedUnitCode, previousEntryIds: list.items.map((entry) => entry.entryId) };
       }
     }
     const req = acquire();
@@ -391,8 +403,15 @@ useEffect(() => {
                         {units.error && <><Text style={styles.error}>{units.error}</Text>
                           <ActionButton title="Doz birimlerini tekrar yükle" disabled={busy} onPress={() => void fetchCatalog('units')} /></>}
                         {!units.loading && !units.error && !units.options.length && <Text style={styles.muted}>Doz birimi bulunamadı.</Text>}
-                        <OptionList label="Doz birimi" options={units.options} selectedId={editor.dose.doseUnitId} disabled={busy}
-                          onSelect={(option) => changeDose('doseUnitId', option.id)} />
+                        {!units.loading && !units.error && doseUnitNeedsReview(editor.entry, units.options) && (
+                          <View style={styles.group}>
+                            <Text style={styles.muted}>Kayıtlı kullanım: {editor.entry && entryDetail(editor.entry)}</Text>
+                            <Text style={styles.error}>Kayıtlı doz birimi güncel katalogla uyuşmuyor. Dozu kontrol edip geçerli bir birim seçin.</Text>
+                          </View>
+                        )}
+                        <OptionList label="Doz birimi" options={eligibleDoseUnits(editor.entry, units.options)}
+                          selectedId={doseUnitNeedsReview(editor.entry, units.options) && !editor.explicitUnit ? undefined : editor.dose.doseUnitId}
+                          disabled={busy || units.loading || !!units.error} onSelect={selectDoseUnit} />
                         <OptionList label="Kullanım türü" options={[{ id: 'REGULAR', name: 'Düzenli' }, { id: 'AS_NEEDED', name: 'Gerektiğinde' }]}
                           selectedId={editor.dose.frequencyType} disabled={busy} onSelect={(option) => changeDose('frequencyType', option.id)} />
                         {editor.dose.frequencyType === 'AS_NEEDED' && <Text style={styles.muted}>Sıklık belirtilmeyecekse aşağıdaki üç alanı da boş bırakın.</Text>}

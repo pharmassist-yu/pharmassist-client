@@ -50,26 +50,27 @@ and the approved dataset. Configure the environment as in the backend README. In
   session setup for iOS/Android. Use synthetic local test accounts, registered via the approved
   test registration flow, and test records only.
 
-## Manual two-account walkthrough — pending
+## Manual two-account walkthrough — 2026-12-19 (before review fixes)
 
-Record actual results only after running against the local backend. Do not use real patient
-details or identifiers in screenshots. Repeat core steps in web and available mobile builds.
+Results below reflect the developer-reported local backend walkthrough on web and physical iPhone.
+Partial and blocked results distinguish unexecuted scenarios from observed behavior. The review
+fixes require a fresh regression run; no real patient details or identifiers are included.
 
 | Step | Action | Expected result | Actual |
 | --- | --- | --- | --- |
-| 1 | Sign in as synthetic account A; open Health Profile | Loading then authoritative profile; identity and TCKN registration status shown; no raw identifier | Pending |
-| 2 | Set valid birth date, female, pregnancy No, breastfeeding unspecified; save | Save confirmation only after response; age matches birth date; no ≠ unspecified | Pending |
-| 3 | Add a condition through ICD search; edit using another valid result; add active and excipient allergies; edit one of each | Catalog IDs retained; duplicate conditions/allergies rejected; independent categories | Pending |
-| 4 | Add a test medicine via search; enter a positive test dose, select a catalog unit, and set regular interval/count | Saved regimen shown; no clinical recommendation or reminder schedule | Pending |
-| 5 | Edit medicine dose, unit and frequency (including as-needed with empty frequency triplet); test invalid/partial inputs | Valid updates persist; invalid input does not submit | Pending |
-| 6 | Sign out, sign in as account A | Demographics, condition, both allergy categories, medication and dose/frequency reload | Pending |
-| 7 | Sign out A, sign in as independent account B | No A values; B's own saved values/statuses only. Add different values to B and sign out | Pending |
-| 8 | Sign in again as A | Original A records unchanged; B records not exposed. Repeat for B | Pending |
-| 9 | Remove each kind of record and explicitly mark a now-empty list as none reported; clear declaration | After final deletion status is not recorded; explicit none is distinct and survives sign-in | Pending |
-| 10 | While editing demographics or a list entry, interrupt network before save | No success message; unchanged server state in case request never arrived; draft retained; retry or refresh on reconnect. If outcome was uncertain, inspect current server values before retry | Pending |
-| 11 | Change section in another valid session/device; attempt a stale edit | Backend conflict; saved state not overwritten; draft remains; explicit refresh and current record comparison | Pending |
-| 12 | Delay a profile/catalog request and switch account/sign out | Old response cannot populate new account or dispatch a stale authenticated write | Pending |
-| 13 | Test date picker, modal keyboard avoidance, search errors, loading and retry in web and iOS/Android | Functional responsive screens; content and save actions reachable; failed loads are not blank/missing data | Pending |
+| 1 | Sign in as synthetic account A; open Health Profile | Loading then authoritative profile; identity and TCKN registration status shown; no raw identifier | Passed (web/iOS access) |
+| 2 | Set valid birth date, female, pregnancy No, breastfeeding unspecified; save | Save confirmation only after response; age matches birth date; no ≠ unspecified | Passed |
+| 3 | Add a condition through ICD search; edit using another valid result; add active and excipient allergies; edit one of each | Catalog IDs retained; duplicate conditions/allergies rejected; independent categories | Partial: both allergy categories passed; ICD-11 condition search/CRUD blocked by missing credentials |
+| 4 | Add a test medicine via search; enter a positive test dose, select a catalog unit, and set regular interval/count | Saved regimen shown; no clinical recommendation or reminder schedule | Passed |
+| 5 | Edit medicine dose, unit and frequency (including as-needed with empty frequency triplet); test invalid/partial inputs | Valid updates persist; invalid input does not submit | Partial: medication edits and persistence passed; specific as-needed and invalid-input cases automated, not separately confirmed manually |
+| 6 | Sign out, sign in as account A | Demographics, condition, both allergy categories, medication and dose/frequency reload | Partial: demographics, allergies and medication persistence passed; condition persistence blocked |
+| 7 | Sign out A, sign in as independent account B | No A values; B's own saved values/statuses only. Add different values to B and sign out | Passed |
+| 8 | Sign in again as A | Original A records unchanged; B records not exposed. Repeat for B | Passed for A re-login; additional B re-login not separately recorded |
+| 9 | Remove each kind of record and explicitly mark a now-empty list as none reported; clear declaration | After final deletion status is not recorded; explicit none is distinct and survives sign-in | Partial: allergy and medication CRUD and explicit none passed; conditions blocked; clearing declaration not separately recorded |
+| 10 | While editing demographics or a list entry, interrupt network before save | No success message; unchanged server state in case request never arrived; draft retained; retry or refresh on reconnect. If outcome was uncertain, inspect current server values before retry | Passed for demographic offline save and retry; list-entry offline save not separately recorded |
+| 11 | Change section in another valid session/device; attempt a stale edit | Backend conflict; saved state not overwritten; draft remains; explicit refresh and current record comparison | Not manually executed; conflict rejection covered by automated tests |
+| 12 | Delay a profile/catalog request and switch account/sign out | Old response cannot populate new account or dispatch a stale authenticated write | Not manually executed; stale response/write and abort covered by automated tests |
+| 13 | Test date picker, modal keyboard avoidance, search errors, loading and retry in web and iOS/Android | Functional responsive screens; content and save actions reachable; failed loads are not blank/missing data | Passed for tested web and physical iPhone layout, date picker and keyboard behavior; Android not executed; broader loading/retry scenarios not separately recorded |
 
 ## Local commands
 
@@ -83,9 +84,10 @@ npm run test:tckn-registration
 ```
 
 The development workspace used for patch preparation lacked the npm dependency cache (offline
-installation could not resolve dependencies); full TypeScript, ESLint, Expo runtime and real
-two-account verification must be performed in the developer's installed local environment.
-## Local verification results — 2026-12-19
+installation could not resolve dependencies); full TypeScript, ESLint and runtime verification of the review fixes must be performed in the
+developer's installed local environment.
+
+## Local verification results (original PR, before review fixes) — 2026-12-19
 
 ### Automated tests
 
@@ -125,10 +127,45 @@ rerun successfully after the final UI fixes.
 
 ### Remaining verification
 
-Live condition CRUD testing is blocked by missing
-WHO ICD-11 API credentials in the local backend.
-The client correctly displays a service error.
+The previous ICD-11 testing blocker has been resolved.
+WHO API credentials were configured in the local backend,
+and live condition CRUD and persistence tests passed.
 
 Stale requests and conflict handling are covered
 by automated tests. Dedicated manual concurrency
 scenarios and Android runtime testing remain unverified.
+
+## Review follow-up verification (2026-12-19)
+
+- Medication POST/PUT responses must match the submitted dose value, unit ID, current unit code,
+  frequency type, count, interval value and interval unit. Newly added entries must have a new UUID;
+  another matching regimen cannot validate a different new record. Invalid responses are not success.
+- Profile int64 fields use exact integer tokens and lossless header arithmetic above JavaScript's
+  safe integer range. The medication search API already returns decimal string IDs; those are validated
+  and converted without rounding. Profile request IDs remain JSON integers, not quoted strings.
+- Editing loads the current unit catalog, compares the saved code with the current ID/code, preserves
+  the stored regimen for review, and requires an explicit valid selection when needed. A reused ID
+  with a changed non-null code is not eligible, consistent with the backend's rejection rule.
+  No automatic clinical unit conversion is performed.
+- Health profile suite in the review workspace: 28/28 passed (23 existing plus five new tests covering
+  mismatched response fields, duplicate-product candidate identity, stored/current unit consistency,
+  exact int64 wire values, and large entry/list versions). These use a local HTTP stub, not WHO/MySQL.
+- The original manual walkthrough above represents pre-review verification. Follow-up integration
+  test results are documented below. The previous ICD-11 testing blocker has been resolved.
+### Review retest results — 2026-12-19
+
+WHO ICD-11 API access was configured securely in
+the local backend environment, resolving the
+previous integration testing blocker.
+
+- ICD-11 condition search: Passed
+- Condition creation: Passed
+- Duplicate condition prevention: Passed
+- Condition editing: Passed
+- Condition persistence after sign-out/sign-in: Passed
+- Condition removal: Passed
+- Explicit none-reported state: Passed
+- Medication regression testing: Passed
+- Health profile automated tests: 28/28 passed
+
+No API credentials were committed to the repository.

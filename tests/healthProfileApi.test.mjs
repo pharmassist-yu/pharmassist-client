@@ -47,7 +47,7 @@ before(async () => {
   server = createServer(async (req, res) => {
     let content = '';
     for await (const chunk of req) content += chunk;
-    const details = { path: req.url, method: req.method, headers: req.headers, body: content ? JSON.parse(content) : undefined };
+    const details = { path: req.url, method: req.method, headers: req.headers, rawBody: content, body: content ? JSON.parse(content) : undefined };
     requests.push(details);
     handler(details, res);
   });
@@ -146,7 +146,7 @@ test('condition and both allergy categories add, edit, remove and explicitly dec
       : section === 'allergies/active' ? { type: 'ACTIVE', activeIngredientId: 44 }
       : { type: 'EXCIPIENT', excipientId: 44 };
     handler = (_req, res) => json(res, 201, present([row]));
-    const added = await profile.mutateProfileList(section, 0, { action: 'add', catalogId: selectionId }, profile.profileRequest());
+    const added = await profile.mutateProfileList(section, 0, { action: 'add', catalogId: selectionId, previousEntryIds: [] }, profile.profileRequest());
     const add = requests.at(-1);
     assert.equal(add.method, 'POST');
     assert.equal(add.path, base + '/' + section);
@@ -196,15 +196,15 @@ test('dosage validation checks numeric precision, catalog unit, regular and opti
 
 test('medication POST includes product ID; editing only updates dosage; delete targets entry UUID', async () => {
   handler = (_req, res) => json(res, 201, present([medicine()]));
-  const added = await profile.mutateProfileList('medications', 0, { action: 'add', catalogId: 21, dosage }, profile.profileRequest());
+  const added = await profile.mutateProfileList('medications', 0, { action: 'add', catalogId: 21, dosage, expectedUnitCode: 'tablet', previousEntryIds: [] }, profile.profileRequest());
   assert.deepEqual(requests.at(-1).body, { medicationId: 21, ...dosage });
   const changedDose = { ...dosage, doseValue: 1.25, doseCount: 3 };
   handler = (_req, res) => json(res, 200, present([medicine({ ...changedDose, version: 2 })], 2));
-  const edited = await profile.mutateProfileList('medications', 1, { action: 'edit', entry: added.items[0], catalogId: 21, dosage: changedDose }, profile.profileRequest());
+  const edited = await profile.mutateProfileList('medications', 1, { action: 'edit', entry: added.items[0], catalogId: 21, dosage: changedDose, expectedUnitCode: 'tablet' }, profile.profileRequest());
   assert.deepEqual(requests.at(-1).body, changedDose);
   assert.equal(requests.at(-1).headers['x-entry-version'], '1');
   assert.equal(edited.items[0].dosage.doseValue, 1.25);
-  await assert.rejects(profile.mutateProfileList('medications', 2, { action: 'edit', entry: edited.items[0], catalogId: 22, dosage }, profile.profileRequest()));
+  await assert.rejects(profile.mutateProfileList('medications', 2, { action: 'edit', entry: edited.items[0], catalogId: 22, dosage, expectedUnitCode: 'tablet' }, profile.profileRequest()));
   handler = (_req, res) => json(res, 200, empty('NOT_RECORDED', 3));
   await profile.mutateProfileList('medications', 2, { action: 'remove', entry: edited.items[0] }, profile.profileRequest());
   assert.equal(requests.at(-1).path, base + '/medications/' + entryA);
@@ -275,7 +275,7 @@ test('two-account HTTP walkthrough: server-stored profile survives A sign-out/re
   };
   const a = profile.profileRequest();
   await profile.saveDemographics(draft, 0, a);
-  await profile.mutateProfileList('medications', 0, { action: 'add', catalogId: 21, dosage }, a);
+  await profile.mutateProfileList('medications', 0, { action: 'add', catalogId: 21, dosage, expectedUnitCode: 'tablet', previousEntryIds: [] }, a);
   // Simulate auth lifecycle's generation advance and credential replacement.
   transport.advanceSessionGeneration(); token = 'test-B';
   const b = await profile.loadProfile(profile.profileRequest());
@@ -325,4 +325,120 @@ test('abort cancels catalog request and stale successful data is never published
   await started;
   controller.abort(); finish();
   await assert.rejects(pending);
+});
+
+
+test('rejects add and edit success responses if any medication regimen field or resolved unit code differs', async () => {
+  const entry = profile.parseProfileList('medications', present([medicine()])).items[0];
+  const add = { action: 'add', catalogId: 21, dosage, expectedUnitCode: 'tablet', previousEntryIds: [] };
+  const edit = { action: 'edit', catalogId: 21, entry, dosage, expectedUnitCode: 'tablet' };
+  const mismatches = [
+    { doseValue: 1 }, { doseUnitId: 8 }, { doseUnitCode: 'mg' }, { frequencyType: 'AS_NEEDED' },
+    { doseCount: 3 }, { intervalValue: 2 }, { intervalUnit: 'WEEK' },
+  ];
+  for (const mismatch of mismatches) {
+    handler = (_req, res) => json(res, 201, present([medicine(mismatch)]));
+    await assert.rejects(profile.mutateProfileList('medications', 0, add, profile.profileRequest()),
+      (error) => error.code === 'INVALID_RESPONSE');
+    handler = (_req, res) => json(res, 200, present([medicine({ ...mismatch, version: 2 })], 2));
+    await assert.rejects(profile.mutateProfileList('medications', 1, edit, profile.profileRequest()),
+      (error) => error.code === 'INVALID_RESPONSE');
+  }
+  const asNeeded = { ...dosage, frequencyType: 'AS_NEEDED', doseCount: null, intervalValue: null, intervalUnit: null };
+  handler = (_req, res) => json(res, 201, present([medicine(asNeeded)]));
+  await profile.mutateProfileList('medications', 0, { ...add, dosage: asNeeded }, profile.profileRequest());
+  handler = (_req, res) => json(res, 201, present([medicine({ frequencyType: 'AS_NEEDED' })]));
+  await assert.rejects(profile.mutateProfileList('medications', 0, { ...add, dosage: asNeeded }, profile.profileRequest()),
+    (error) => error.code === 'INVALID_RESPONSE');
+});
+
+test('an existing matching regimen cannot validate a newly added medication with a wrong dose', async () => {
+  const add = { action: 'add', catalogId: 21, dosage, expectedUnitCode: 'tablet', previousEntryIds: [entryA] };
+  handler = (_req, res) => json(res, 201, present([medicine(), medicine({ entryId: entryB, doseValue: 1 })], 2));
+  await assert.rejects(profile.mutateProfileList('medications', 1, add, profile.profileRequest()),
+    (error) => error.code === 'INVALID_RESPONSE');
+  handler = (_req, res) => json(res, 201, present([medicine(), medicine({ entryId: entryB })], 2));
+  const result = await profile.mutateProfileList('medications', 1, add, profile.profileRequest());
+  assert.equal(result.items[1].entryId, entryB);
+});
+
+test('editing compares saved dose unit code and ID to the fresh catalog, preserving the old regimen until explicit valid selection', () => {
+  const entry = profile.parseProfileList('medications', present([medicine()])).items[0];
+  const before = profile.emptyDoseDraft(entry.dosage);
+  const unchanged = [{ id: '7', name: 'tablet' }];
+  assert.equal(profile.doseUnitNeedsReview(entry, unchanged), false);
+  assert.equal(profile.validateDosage(before, unchanged, entry).valid, true);
+  const updated = [{ id: '7', name: 'mg' }, { id: '8', name: 'tablet' }];
+  assert.equal(profile.doseUnitNeedsReview(entry, updated), true);
+  assert.deepEqual(profile.eligibleDoseUnits(entry, updated), [{ id: '8', name: 'tablet' }]);
+  assert.equal(profile.validateDosage(before, updated, entry, { id: '7', code: 'mg' }).valid, false);
+  assert.equal(profile.validateDosage({ ...before, doseUnitId: '8' }, updated, entry).valid, false);
+  assert.equal(profile.validateDosage({ ...before, doseUnitId: '8' }, updated, entry, { id: '8', code: 'tablet' }).valid, true);
+  assert.equal(profile.validateDosage({ ...before, doseUnitId: '8' }, updated, entry, { id: '8', code: 'mg' }).valid, false);
+  assert.equal(profile.validateDosage(before, [{ id: '8', name: 'tablet' }], entry).valid, false);
+  const missing = { ...entry, unitCode: null };
+  assert.equal(profile.doseUnitNeedsReview(missing, unchanged), true);
+  assert.equal(profile.validateDosage(before, unchanged, missing).valid, false);
+  assert.equal(profile.validateDosage(before, unchanged, missing, { id: '7', code: 'tablet' }).valid, true);
+  assert.deepEqual(profile.emptyDoseDraft(entry.dosage), before);
+});
+
+test('int64 catalog IDs and versions remain exact over the wire, including MAX_SAFE_INTEGER transition', async () => {
+  const bigId = '9223372036854775807';
+  const bigUnit = '9007199254740993';
+  const version = '9007199254740991';
+  const rawJson = (res, text) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(text); };
+  handler = (_req, res) => rawJson(res, `[{"doseUnitId":${bigUnit},"code":"tablet"}]`);
+  const units = await profile.loadDoseUnits(profile.profileRequest());
+  assert.deepEqual(units, [{ id: bigUnit, name: 'tablet' }]);
+  const selected = profile.validateDosage({ ...profile.emptyDoseDraft(dosage), doseUnitId: bigUnit }, units);
+  assert.equal(selected.valid, true);
+  assert.equal(selected.dosage.doseUnitId, BigInt(bigUnit));
+  handler = (_req, res) => json(res, 200, { items: [{ id: bigId, name: 'Test product', activeIngredients: ['Test ingredient'] }], totalCount: 1, query: 'test', filter: 'name', sortBy: 'relevance' });
+  assert.equal((await profile.searchProfileCatalog('medications', 'test', profile.profileRequest()))[0].id, bigId);
+  const row = JSON.stringify(medicine({ productName: 'i9223372036854775807: "quoted"', medicationId: '__id__', doseUnitId: '__unit__' }))
+    .replace('"__id__"', bigId).replace('"__unit__"', bigUnit);
+  handler = (_req, res) => rawJson(res, `{"version":9007199254740992,"status":"PRESENT","items":[${row}]}`);
+  const result = await profile.mutateProfileList('medications', Number(version), {
+    action: 'add', catalogId: profile.catalogIdFromString(bigId), dosage: selected.dosage,
+    expectedUnitCode: 'tablet', previousEntryIds: [],
+  }, profile.profileRequest());
+  assert.equal(result.version, BigInt('9007199254740992'));
+  assert.equal(result.items[0].catalogId, BigInt(bigId));
+  assert.equal(result.items[0].name, 'i9223372036854775807: "quoted"');
+  assert.match(requests.at(-1).rawBody, /"medicationId":9223372036854775807/);
+  assert.match(requests.at(-1).rawBody, /"doseUnitId":9007199254740993/);
+  assert.equal(requests.at(-1).headers['if-match'], '"9007199254740991"');
+  handler = (_req, res) => rawJson(res, `{"version":9007199254740993,"status":"PRESENT","items":[${row.replace('"version":1', '"version":2')}]}`);
+  const changed = await profile.mutateProfileList('medications', result.version, {
+    action: 'edit', catalogId: result.items[0].catalogId, entry: result.items[0], dosage: selected.dosage, expectedUnitCode: 'tablet',
+  }, profile.profileRequest());
+  assert.equal(changed.version, BigInt('9007199254740993'));
+  assert.equal(requests.at(-1).headers['if-match'], '"9007199254740992"');
+  assert.equal(requests.at(-1).headers['x-entry-version'], '1');
+  assert.equal(profile.catalogIdFromString('9223372036854775808'), null);
+  for (const invalid of ['0', '01', '1e3', '1.0', '-1', ' 1', 'abc']) assert.equal(profile.catalogIdFromString(invalid), null);
+  handler = (_req, res) => rawJson(res, '[{"doseUnitId":9223372036854775808,"code":"tablet"}]');
+  await assert.rejects(profile.loadDoseUnits(profile.profileRequest()), (error) => error.code === 'INVALID_RESPONSE');
+  handler = (_req, res) => rawJson(res, '[{"doseUnitId":"9007199254740993","code":"tablet"}]');
+  await assert.rejects(profile.loadDoseUnits(profile.profileRequest()), (error) => error.code === 'INVALID_RESPONSE');
+});
+
+test('large record versions are sent as exact headers; adjacent large condition IDs are not conflated', async () => {
+  const exact = '9007199254740993';
+  const next = '9007199254740994';
+  const raw = (res, text) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(text); };
+  const conditionRow = JSON.stringify(condition({ version: '__v__', conditionId: '__id__' }))
+    .replace('"__v__"', exact).replace('"__id__"', exact);
+  const secondRow = conditionRow.replace(entryA, entryB).replace('"conditionId":' + exact, '"conditionId":9007199254740992');
+  handler = (_req, res) => raw(res, `{"version":${exact},"status":"PRESENT","items":[${conditionRow},${secondRow}]}`);
+  const list = await profile.loadList('conditions', profile.profileRequest());
+  assert.notEqual(list.items[0].catalogId, list.items[1].catalogId);
+  assert.equal(profile.validateCatalogSelection(exact, [{ id: exact, name: 'Test condition' }], list.items, entryA).valid, true);
+  handler = (_req, res) => raw(res, `{"version":${next},"status":"PRESENT","items":[${conditionRow.replace('"version":' + exact, '"version":' + next)},${secondRow}]}`);
+  const updated = await profile.mutateProfileList('conditions', list.version, { action: 'edit', entry: list.items[0], catalogId: list.items[0].catalogId }, profile.profileRequest());
+  assert.equal(updated.items[0].version, BigInt(next));
+  assert.equal(requests.at(-1).headers['if-match'], `"${exact}"`);
+  assert.equal(requests.at(-1).headers['x-entry-version'], exact);
+  assert.match(requests.at(-1).rawBody, /"conditionId":9007199254740993/);
 });

@@ -1,4 +1,5 @@
 import { ApiError, apiRequest } from '@/services/api';
+import { MAX_INT64 } from '@/services/int64Json';
 import { getSessionGeneration, isNativeAuthPlatform, isSessionGenerationCurrent } from '@/services/authTransport';
 import { MedicationSearchValidationError, searchMedications } from '@/services/medicationSearch';
 import { validateHealthRecordSelection, validatePersonalHealthInformation } from '@/services/healthProfileValidation';
@@ -10,9 +11,11 @@ export type ProfileSection = 'conditions' | 'allergies/active' | 'allergies/exci
 export type ListStatus = 'NOT_RECORDED' | 'NONE_REPORTED' | 'PRESENT';
 export type IntervalUnit = 'HOUR' | 'DAY' | 'WEEK' | 'MONTH';
 export type FrequencyType = 'REGULAR' | 'AS_NEEDED';
+// Safe integers retain their number representation; larger int64 values stay exact.
+export type Int64 = number | bigint;
 export interface Dosage {
   doseValue: number;
-  doseUnitId: number;
+  doseUnitId: Int64;
   frequencyType: FrequencyType;
   doseCount: number | null;
   intervalValue: number | null;
@@ -33,8 +36,8 @@ export interface CatalogOption extends HealthRecord {
 }
 export interface ProfileEntry {
   entryId: string;
-  version: number;
-  catalogId: number;
+  version: Int64;
+  catalogId: Int64;
   name: string | null;
   code?: string | null;
   uri?: string | null;
@@ -42,12 +45,12 @@ export interface ProfileEntry {
   unitCode?: string | null;
 }
 export interface ProfileList {
-  version: number;
+  version: Int64;
   status: ListStatus;
   items: ProfileEntry[];
 }
 export interface Demographics {
-  version: number;
+  version: Int64;
   birthDate: string | null;
   age: number | null;
   sex: 'FEMALE' | 'MALE' | null;
@@ -96,6 +99,21 @@ function integer(value: unknown, min = 1): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min) invalid();
   return value;
 }
+function int64(value: unknown, min = 1): Int64 {
+  if (typeof value === 'bigint') {
+    if (value < BigInt(min) || value > MAX_INT64) invalid();
+    return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : value;
+  }
+  return integer(value, min);
+}
+export function catalogIdFromString(value: string): Int64 | null {
+  if (!/^[1-9]\d{0,18}$/.test(value)) return null;
+  const exact = BigInt(value);
+  return exact > MAX_INT64 ? null : int64(exact);
+}
+function nextVersion(value: Int64): Int64 {
+  return int64(BigInt(int64(value, 0)) + BigInt(1));
+}
 function string(value: unknown): string {
   if (typeof value !== 'string' || !value.trim()) invalid();
   return value;
@@ -130,7 +148,7 @@ export function parseDemographics(raw: unknown): Demographics {
   if ((birthDate === null) !== (age === null)) invalid();
   if (value.sex !== 'FEMALE' && value.sex !== 'MALE' && value.sex !== null) invalid();
   return {
-    version: integer(value.version, 0), birthDate, age,
+    version: int64(value.version, 0), birthDate, age,
     sex: value.sex,
     pregnant: nullableBoolean(value.pregnant),
     breastfeeding: nullableBoolean(value.breastfeeding),
@@ -140,30 +158,33 @@ function parseEntry(section: ProfileSection, raw: unknown): ProfileEntry {
   const value = object(raw);
   const entryId = string(value.entryId);
   if (!ENTRY_ID.test(entryId)) invalid();
-  const version = integer(value.version);
+  const version = int64(value.version);
   if (section === 'conditions') {
-    return { entryId, version, catalogId: integer(value.conditionId), name: nullableString(value.title),
+    return { entryId, version, catalogId: int64(value.conditionId), name: nullableString(value.title),
       code: nullableString(value.code), uri: nullableString(value.uri) };
   }
   if (section === 'allergies/active' || section === 'allergies/excipient') {
     const active = section === 'allergies/active';
     if (value.type !== (active ? 'ACTIVE' : 'EXCIPIENT')) invalid();
-    return { entryId, version, catalogId: integer(active ? value.activeIngredientId : value.excipientId), name: null };
+    return { entryId, version, catalogId: int64(active ? value.activeIngredientId : value.excipientId), name: null };
   }
-  integer(value.datasetVersionId);
+  int64(value.datasetVersionId);
   const doseValue = value.doseValue;
-  if (typeof doseValue !== 'number' || !Number.isFinite(doseValue) || doseValue <= 0) invalid();
+  if (typeof doseValue !== 'number' || !Number.isFinite(doseValue) || doseValue < 0.001 ||
+      doseValue > 9999999.999 || Number(doseValue.toFixed(3)) !== doseValue) invalid();
   if (value.frequencyType !== 'REGULAR' && value.frequencyType !== 'AS_NEEDED') invalid();
   const doseCount = nullableInteger(value.doseCount);
   const intervalValue = nullableInteger(value.intervalValue);
+  if ((doseCount !== null && doseCount > 2147483647) ||
+      (intervalValue !== null && intervalValue > 2147483647)) invalid();
   const unit = intervalUnit(value.intervalUnit);
   const complete = doseCount !== null && intervalValue !== null && unit !== null;
   const absent = doseCount === null && intervalValue === null && unit === null;
   if (!complete && !(absent && value.frequencyType === 'AS_NEEDED')) invalid();
   return {
-    entryId, version, catalogId: integer(value.medicationId),
+    entryId, version, catalogId: int64(value.medicationId),
     name: nullableString(value.productName), unitCode: nullableString(value.doseUnitCode),
-    dosage: { doseValue, doseUnitId: integer(value.doseUnitId), frequencyType: value.frequencyType, doseCount, intervalValue, intervalUnit: unit },
+    dosage: { doseValue, doseUnitId: int64(value.doseUnitId), frequencyType: value.frequencyType, doseCount, intervalValue, intervalUnit: unit },
   };
 }
 export function parseProfileList(section: ProfileSection, raw: unknown): ProfileList {
@@ -173,7 +194,7 @@ export function parseProfileList(section: ProfileSection, raw: unknown): Profile
   if ((value.status === 'PRESENT') !== (items.length > 0)) invalid();
   if (new Set(items.map((entry) => entry.entryId)).size !== items.length ||
       (section !== 'medications' && new Set(items.map((entry) => entry.catalogId)).size !== items.length)) invalid();
-  return { version: integer(value.version, 0), status: value.status, items };
+  return { version: int64(value.version, 0), status: value.status, items };
 }
 export function parseProfile(raw: unknown): ProfileSnapshot {
   const value = object(raw);
@@ -188,15 +209,15 @@ export function parseProfile(raw: unknown): ProfileSnapshot {
     },
   };
 }
-async function requestProfile(path: string, request: ProfileRequest, method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'GET', body?: unknown, version?: number, entryVersion?: number): Promise<unknown> {
+async function requestProfile(path: string, request: ProfileRequest, method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'GET', body?: unknown, version?: Int64, entryVersion?: Int64): Promise<unknown> {
   assertCurrent(request);
   const headers: Record<string, string> = {};
-  if (version !== undefined) headers['If-Match'] = `"${integer(version, 0)}"`;
-  if (entryVersion !== undefined) headers['X-Entry-Version'] = String(integer(entryVersion));
+  if (version !== undefined) headers['If-Match'] = `"${int64(version, 0)}"`;
+  if (entryVersion !== undefined) headers['X-Entry-Version'] = String(int64(entryVersion));
   const response = await apiRequest<unknown>(BASE + path, {
     method, body, headers, signal: request.signal, sessionGeneration: request.generation,
     csrf: method !== 'GET' && !isNativeAuthPlatform(),
-    timeoutMs: 15000,
+    timeoutMs: 15000, preserveInt64: true,
   });
   assertCurrent(request);
   return response.data;
@@ -245,10 +266,10 @@ export function demographicsBody(values: PersonalHealthInformation) {
     breastfeeding: toBoolean(values.breastfeedingStatusId),
   };
 }
-export async function saveDemographics(values: PersonalHealthInformation, version: number, request: ProfileRequest) {
+export async function saveDemographics(values: PersonalHealthInformation, version: Int64, request: ProfileRequest) {
   const body = demographicsBody(values);
   const saved = parseDemographics(await requestProfile('/demographics', request, 'PUT', body, version));
-  if (saved.version !== version + 1 || saved.birthDate !== body.birthDate || saved.sex !== body.sex ||
+  if (saved.version !== nextVersion(version) || saved.birthDate !== body.birthDate || saved.sex !== body.sex ||
       saved.pregnant !== body.pregnant || saved.breastfeeding !== body.breastfeeding) invalid();
   return saved;
 }
@@ -259,8 +280,8 @@ export function validateCatalogSelection(selectedId: string | undefined, options
     entries.filter((entry) => entry.entryId !== editingEntryId).map((entry) => ({ id: String(entry.catalogId), name: entry.name ?? '' })),
   );
 }
-function selectionBody(section: Exclude<ProfileSection, 'medications'>, catalogId: number) {
-  integer(catalogId);
+function selectionBody(section: Exclude<ProfileSection, 'medications'>, catalogId: Int64) {
+  int64(catalogId);
   if (section === 'conditions') return { conditionId: catalogId };
   if (section === 'allergies/active') return { type: 'ACTIVE', activeIngredientId: catalogId };
   return { type: 'EXCIPIENT', excipientId: catalogId };
@@ -273,15 +294,31 @@ export function emptyDoseDraft(dosage?: Dosage): DoseDraft {
     intervalValue: dosage?.intervalValue?.toString() ?? '', intervalUnit: dosage?.intervalUnit ?? '',
   };
 }
-export function validateDosage(draft: DoseDraft, units: readonly CatalogOption[]): { valid: true; dosage: Dosage } | { valid: false; message: string } {
+// The backend rejects reusing a unit ID whose saved non-null code changed.
+// Never silently convert the numeric dose to the new unit's meaning.
+export function eligibleDoseUnits(entry: ProfileEntry | undefined, units: readonly CatalogOption[]): CatalogOption[] {
+  return units.filter((unit) => !(entry?.dosage && entry.unitCode != null &&
+    unit.id === String(entry.dosage.doseUnitId) && unit.name !== entry.unitCode));
+}
+export function doseUnitNeedsReview(entry: ProfileEntry | undefined, units: readonly CatalogOption[]): boolean {
+  const dosage = entry?.dosage;
+  if (!entry || !dosage) return false;
+  const current = units.find((unit) => unit.id === String(dosage.doseUnitId));
+  return !current || entry.unitCode == null || current.name !== entry.unitCode;
+}
+export function validateDosage(draft: DoseDraft, units: readonly CatalogOption[], entry?: ProfileEntry,
+  explicitUnit?: { id: string; code: string }): { valid: true; dosage: Dosage } | { valid: false; message: string } {
   const value = draft.doseValue.trim().replace(',', '.');
   const parsed = Number(value);
   if (!/^\d{1,7}(?:\.\d{1,3})?$/.test(value) || parsed <= 0 || parsed > 9999999.999) {
     return { valid: false, message: 'Pozitif bir doz girin (en fazla 7 tam ve 3 ondalık basamak).' };
   }
-  const unitId = Number(draft.doseUnitId);
-  if (!Number.isSafeInteger(unitId) || unitId <= 0 || !units.some((unit) => unit.id === draft.doseUnitId)) {
-    return { valid: false, message: 'Geçerli bir doz birimi seçin.' };
+  const unitId = catalogIdFromString(draft.doseUnitId);
+  const unit = eligibleDoseUnits(entry, units).find((option) => option.id === draft.doseUnitId);
+  if (unitId === null || !unit) return { valid: false, message: 'Geçerli bir doz birimi seçin.' };
+  if ((doseUnitNeedsReview(entry, units) || explicitUnit) &&
+      (explicitUnit?.id !== unit.id || explicitUnit.code !== unit.name)) {
+    return { valid: false, message: 'Kayıtlı doz birimini güncel katalogdan tekrar seçin.' };
   }
   const doseCount = draft.doseCount.trim(), intervalValue = draft.intervalValue.trim();
   if (draft.frequencyType !== 'REGULAR' && draft.frequencyType !== 'AS_NEEDED') {
@@ -301,16 +338,23 @@ export function validateDosage(draft: DoseDraft, units: readonly CatalogOption[]
 }
 
 type ListMutation =
-  | { action: 'add'; catalogId: number; dosage?: Dosage }
-  | { action: 'edit'; entry: ProfileEntry; catalogId: number; dosage?: Dosage }
+  | { action: 'add'; catalogId: Int64; dosage?: Dosage; expectedUnitCode?: string; previousEntryIds: readonly string[] }
+  | { action: 'edit'; entry: ProfileEntry; catalogId: Int64; dosage?: Dosage; expectedUnitCode?: string }
   | { action: 'remove'; entry: ProfileEntry }
   | { action: 'status'; status: Exclude<ListStatus, 'PRESENT'> };
 
-export async function mutateProfileList(section: ProfileSection, listVersion: number, mutation: ListMutation, request: ProfileRequest) {
+function matchesDosage(entry: ProfileEntry, dosage: Dosage, expectedUnitCode: string): boolean {
+  const actual = entry.dosage;
+  return !!actual && entry.unitCode === expectedUnitCode && actual.doseValue === dosage.doseValue &&
+    actual.doseUnitId === dosage.doseUnitId && actual.frequencyType === dosage.frequencyType &&
+    actual.doseCount === dosage.doseCount && actual.intervalValue === dosage.intervalValue &&
+    actual.intervalUnit === dosage.intervalUnit;
+}
+export async function mutateProfileList(section: ProfileSection, listVersion: Int64, mutation: ListMutation, request: ProfileRequest) {
   let path = '/' + section;
   let method: 'POST' | 'PUT' | 'DELETE';
   let body: unknown;
-  let entryVersion: number | undefined;
+  let entryVersion: Int64 | undefined;
   if (mutation.action === 'status') {
     path += '/status';
     method = 'PUT';
@@ -326,26 +370,33 @@ export async function mutateProfileList(section: ProfileSection, listVersion: nu
     }
     if (mutation.action !== 'remove') {
       if (section === 'medications') {
-        if (!mutation.dosage) throw new Error('Doz bilgileri gerekli.');
+        if (!mutation.dosage || !mutation.expectedUnitCode) throw new Error('Doz bilgileri gerekli.');
+        int64(mutation.dosage.doseUnitId);
         if (mutation.action === 'edit' && mutation.entry.catalogId !== mutation.catalogId) throw new Error('İlaç değiştirilemez.');
-        body = mutation.action === 'add' ? { medicationId: integer(mutation.catalogId), ...mutation.dosage } : mutation.dosage;
+        body = mutation.action === 'add' ? { medicationId: int64(mutation.catalogId), ...mutation.dosage } : mutation.dosage;
       } else {
         body = selectionBody(section, mutation.catalogId);
       }
     }
   }
   const saved = parseProfileList(section, await requestProfile(path, request, method, body, listVersion, entryVersion));
-  if (saved.version !== listVersion + 1) invalid();
+  if (saved.version !== nextVersion(listVersion)) invalid();
   if (mutation.action === 'status' && saved.status !== mutation.status) invalid();
   if (mutation.action === 'remove' && saved.items.some((entry) => entry.entryId === mutation.entry.entryId)) invalid();
-  if (mutation.action === 'edit' && !saved.items.some((entry) =>
-    entry.entryId === mutation.entry.entryId && entry.version === mutation.entry.version + 1 && entry.catalogId === mutation.catalogId)) invalid();
-  if (mutation.action === 'add' && !saved.items.some((entry) => entry.catalogId === mutation.catalogId && entry.version === 1)) invalid();
+  if (mutation.action === 'edit' || mutation.action === 'add') {
+    const candidates = saved.items.filter((entry) => mutation.action === 'edit'
+      ? entry.entryId === mutation.entry.entryId && entry.version === nextVersion(mutation.entry.version)
+      : !mutation.previousEntryIds.includes(entry.entryId));
+    if (candidates.length !== 1 || candidates[0].catalogId !== mutation.catalogId ||
+        (mutation.action === 'add' && candidates[0].version !== 1)) invalid();
+    if (section === 'medications' && (!mutation.dosage || !mutation.expectedUnitCode ||
+        !matchesDosage(candidates[0], mutation.dosage, mutation.expectedUnitCode))) invalid();
+  }
   return saved;
 }
 
 function option(id: unknown, name: unknown, extra: Partial<CatalogOption> = {}): CatalogOption {
-  return { id: String(integer(id)), name: string(name), ...extra };
+  return { id: String(int64(id)), name: string(name), ...extra };
 }
 export async function loadAllergyOptions(section: 'allergies/active' | 'allergies/excipient', request: ProfileRequest): Promise<CatalogOption[]> {
   const active = section === 'allergies/active';
@@ -371,7 +422,11 @@ export async function searchProfileCatalog(section: ProfileSection, query: strin
   if (section === 'medications') {
     const results = await searchMedications({ query: q, signal: request.signal, sessionGeneration: request.generation });
     assertCurrent(request);
-    return results.items.map((item) => option(Number(item.id), item.name, { detail: [item.strength, item.pharmaceuticalForm].filter(Boolean).join(' · ') }));
+    return results.items.map((item) => {
+      const id = catalogIdFromString(item.id);
+      if (id === null) invalid();
+      return option(id, item.name, { detail: [item.strength, item.pharmaceuticalForm].filter(Boolean).join(' · ') });
+    });
   }
   const options = await loadAllergyOptions(section, request);
   return options.filter((item) => item.name.toLocaleLowerCase('tr').includes(q.toLocaleLowerCase('tr')));

@@ -1,3 +1,4 @@
+import { parseInt64Json, stringifyInt64Body } from '@/services/int64Json';
 import {
   advanceSessionGeneration,
   clearWebLogoutPending,
@@ -121,6 +122,7 @@ export interface ApiRequestOptions {
   retryCsrf?: boolean;
   sessionGeneration?: number;
   suppressSessionInvalidation?: boolean;
+  preserveInt64?: boolean;
 }
 
 export interface PingResult {
@@ -179,14 +181,14 @@ function mapHttpStatusToUserMessage(status: number): string {
   return `Sunucu isteği reddetti (HTTP ${status}).`;
 }
 
-function parseResponseBody(rawText: string): unknown {
+function parseResponseBody(rawText: string, preserveInt64 = false): unknown {
   const trimmed = rawText.trim();
   if (!trimmed) {
     return null;
   }
 
   try {
-    return JSON.parse(trimmed) as unknown;
+    return preserveInt64 ? parseInt64Json(trimmed) : JSON.parse(trimmed) as unknown;
   } catch {
     return trimmed;
   }
@@ -225,6 +227,7 @@ export async function apiRequest<T = unknown>(
     retryCsrf = true,
     sessionGeneration,
     suppressSessionInvalidation = false,
+    preserveInt64 = false,
   } = options;
   const url = buildApiUrl(path);
   const requestGeneration =
@@ -288,13 +291,13 @@ export async function apiRequest<T = unknown>(
     const response = await fetch(url, {
       method,
       headers: requestHeaders,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? (preserveInt64 ? stringifyInt64Body(body) : JSON.stringify(body)) : undefined,
       signal: controller.signal,
       credentials: isNativeAuthPlatform() ? 'omit' : 'include',
     });
 
     const rawText = await response.text();
-    const parsedData = parseResponseBody(rawText);
+    const parsedData = parseResponseBody(rawText, preserveInt64);
 
     if (!response.ok) {
       if (
