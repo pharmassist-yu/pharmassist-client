@@ -36,6 +36,7 @@ export interface ProductVerificationPanelProps {
   onRetry: () => void;
   onSelectAlternative: () => void;
   onReauthenticate: () => void;
+  onGoToHealthProfile: () => void;
 }
 
 function getStatusPillMeta(status: VerificationStatus): {
@@ -321,6 +322,7 @@ export function ProductVerificationPanel({
   onRetry,
   onSelectAlternative,
   onReauthenticate,
+  onGoToHealthProfile,
 }: ProductVerificationPanelProps) {
   const summary = useMemo(() => buildProductVerificationSummary(medication), [medication]);
 
@@ -432,6 +434,11 @@ export function ProductVerificationPanel({
         workflowState.error !== null &&
         (() => {
           const plan = getVerificationErrorActionPlan(workflowState.error);
+          const errorTitle =
+            workflowState.error.code === 'TCKN_REQUIRED'
+              ? 'TCKN doğrulaması gerekli'
+              : 'Alerji kontrolü tamamlanamadı';
+
           return (
             <View style={styles.sectionBody}>
               <View
@@ -445,7 +452,7 @@ export function ProductVerificationPanel({
                   style={styles.statusNoticeIcon}
                 />
                 <View style={styles.bannerContent}>
-                  <Text style={styles.errorBannerTitle}>Alerji kontrolü tamamlanamadı</Text>
+                  <Text style={styles.errorBannerTitle}>{errorTitle}</Text>
                   <Text style={styles.statusNoticeText}>{workflowState.error.message}</Text>
                 </View>
               </View>
@@ -463,15 +470,67 @@ export function ProductVerificationPanel({
                   </Pressable>
                 )}
 
+                {plan.canGoToHealthProfile && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Sağlık profiline git"
+                    onPress={onGoToHealthProfile}
+                    style={({ pressed }) => [
+                      plan.primaryAction === 'go_to_health_profile'
+                        ? styles.primaryButton
+                        : styles.secondaryButton,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Ionicons
+                      name="person-circle-outline"
+                      size={18}
+                      color={
+                        plan.primaryAction === 'go_to_health_profile'
+                          ? Colors.white
+                          : Colors.primary
+                      }
+                    />
+                    <Text
+                      style={
+                        plan.primaryAction === 'go_to_health_profile'
+                          ? styles.primaryButtonText
+                          : styles.secondaryButtonText
+                      }
+                    >
+                      Sağlık Profiline Git
+                    </Text>
+                  </Pressable>
+                )}
+
                 {plan.canReauthenticate && (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Yeniden giriş yap"
                     onPress={onReauthenticate}
-                    style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
+                    style={({ pressed }) => [
+                      plan.primaryAction === 'reauthenticate'
+                        ? styles.primaryButton
+                        : styles.secondaryButton,
+                      pressed && styles.pressed,
+                    ]}
                   >
-                    <Ionicons name="log-in-outline" size={18} color={Colors.white} />
-                    <Text style={styles.primaryButtonText}>Yeniden Giriş Yap</Text>
+                    <Ionicons
+                      name="log-in-outline"
+                      size={18}
+                      color={
+                        plan.primaryAction === 'reauthenticate' ? Colors.white : Colors.primary
+                      }
+                    />
+                    <Text
+                      style={
+                        plan.primaryAction === 'reauthenticate'
+                          ? styles.primaryButtonText
+                          : styles.secondaryButtonText
+                      }
+                    >
+                      Yeniden Giriş Yap
+                    </Text>
                   </Pressable>
                 )}
 
@@ -559,36 +618,141 @@ export function ProductVerificationPanel({
                       {viewModel.outcomeMeta.badgeLabel}
                     </Text>
                   </View>
+
+                  {viewModel.isPartiallyIncomplete &&
+                    viewModel.partialIncompleteBadgeLabel !== null && (
+                      <View
+                        style={[
+                          styles.fieldStatusBadge,
+                          {
+                            backgroundColor: Colors.warningSoft,
+                            borderColor: Colors.warning,
+                          },
+                        ]}
+                      >
+                        <Ionicons name="alert-circle-outline" size={13} color={Colors.warning} />
+                        <Text style={[styles.fieldStatusText, { color: Colors.warning }]}>
+                          {viewModel.partialIncompleteBadgeLabel}
+                        </Text>
+                      </View>
+                    )}
                 </View>
 
                 <Text style={styles.outcomeTitle}>{viewModel.outcomeMeta.title}</Text>
                 <Text style={styles.outcomeDescription}>{viewModel.outcomeMeta.description}</Text>
               </View>
 
-              {boundResult.outcome === 'match_found' && (
+              {boundResult.outcome === 'match_found' && viewModel.warnings.length > 0 && (
                 <View style={styles.detailBlock}>
-                  <Text style={styles.detailBlockTitle}>Eşleşen Alerjenler</Text>
-                  {viewModel.matchedAllergens.length > 0 ? (
-                    <View style={styles.chipsWrap}>
-                      {viewModel.matchedAllergens.map((allergen) => (
-                        <View key={allergen} style={styles.allergenChip}>
-                          <Ionicons name="warning-outline" size={13} color={Colors.danger} />
-                          <Text style={styles.allergenChipText}>{allergen}</Text>
+                  <Text style={styles.detailBlockTitle}>Eşleşen Etken Madde Uyarıları</Text>
+                  <View style={styles.warningList}>
+                    {viewModel.warnings.map((warning) => (
+                      <View key={warning.key} style={styles.warningCard}>
+                        <View style={styles.warningHeaderRow}>
+                          <View style={styles.warningIngredientRow}>
+                            <Ionicons name="warning-outline" size={15} color={Colors.danger} />
+                            <Text style={styles.warningIngredientName}>
+                              {warning.ingredientName}
+                            </Text>
+                          </View>
+
+                          <View style={styles.chipsWrap}>
+                            <View
+                              style={[
+                                styles.fieldStatusBadge,
+                                warning.isSourceMissing
+                                  ? {
+                                      backgroundColor: Colors.warningSoft,
+                                      borderColor: Colors.warning,
+                                    }
+                                  : {
+                                      backgroundColor: Colors.primarySoft,
+                                      borderColor: Colors.primary,
+                                    },
+                              ]}
+                            >
+                              <Ionicons
+                                name={
+                                  warning.isSourceMissing
+                                    ? 'alert-circle-outline'
+                                    : 'document-text-outline'
+                                }
+                                size={13}
+                                color={warning.isSourceMissing ? Colors.warning : Colors.primary}
+                              />
+                              <Text
+                                style={[
+                                  styles.fieldStatusText,
+                                  {
+                                    color: warning.isSourceMissing
+                                      ? Colors.warning
+                                      : Colors.primary,
+                                  },
+                                ]}
+                              >
+                                {warning.sourceBadgeLabel}
+                              </Text>
+                            </View>
+
+                            {warning.isComponentUnverified && (
+                              <View
+                                style={[
+                                  styles.fieldStatusBadge,
+                                  {
+                                    backgroundColor: Colors.warningSoft,
+                                    borderColor: Colors.warning,
+                                  },
+                                ]}
+                              >
+                                <Ionicons
+                                  name="alert-circle-outline"
+                                  size={13}
+                                  color={Colors.warning}
+                                />
+                                <Text style={[styles.fieldStatusText, { color: Colors.warning }]}>
+                                  Doğrulanmamış Bileşen
+                                </Text>
+                              </View>
+                            )}
+
+                            {warning.isAllergyRetired && (
+                              <View
+                                style={[
+                                  styles.fieldStatusBadge,
+                                  {
+                                    backgroundColor: Colors.background,
+                                    borderColor: Colors.border,
+                                  },
+                                ]}
+                              >
+                                <Ionicons
+                                  name="time-outline"
+                                  size={13}
+                                  color={Colors.textSecondary}
+                                />
+                                <Text
+                                  style={[styles.fieldStatusText, { color: Colors.textSecondary }]}
+                                >
+                                  Pasif / Geçmiş Alerji
+                                </Text>
+                              </View>
+                            )}
+                          </View>
                         </View>
-                      ))}
-                    </View>
-                  ) : (
-                    <Text style={styles.detailItemText}>{viewModel.emptyMatchNotice}</Text>
-                  )}
+
+                        <Text style={styles.detailItemText}>{warning.message}</Text>
+                      </View>
+                    ))}
+                  </View>
                 </View>
               )}
 
-              {viewModel.additionalReasons.length > 0 && (
+              {viewModel.unavailableCheckMessages.length > 0 && (
                 <View style={styles.detailBlock}>
-                  <Text style={styles.detailBlockTitle}>Değerlendirme Nedenleri</Text>
+                  <Text style={styles.detailBlockTitle}>Eksik Kalan Kontroller</Text>
                   <View style={styles.bulletList}>
-                    {viewModel.additionalReasons.map((reasonText, index) => (
-                      <Text key={`reason-${index}`} style={styles.detailItemText}>
+                    {viewModel.unavailableCheckMessages.map((reasonText, index) => (
+                      <Text key={`unavailable-${index}`} style={styles.detailItemText}>
                         • {reasonText}
                       </Text>
                     ))}
@@ -596,20 +760,17 @@ export function ProductVerificationPanel({
                 </View>
               )}
 
-              {viewModel.uncheckedFactors.length > 0 && (
-                <View style={styles.detailBlock}>
-                  <Text style={styles.detailBlockTitle}>
-                    Kontrol Edilemeyen ve Sınırlayan Faktörler
-                  </Text>
-                  <View style={styles.bulletList}>
-                    {viewModel.uncheckedFactors.map((factor, index) => (
-                      <Text key={`unchecked-${index}`} style={styles.detailItemText}>
-                        • {factor}
-                      </Text>
-                    ))}
-                  </View>
+              <View style={styles.detailBlock}>
+                <Text style={styles.detailBlockTitle}>Kapsam Dışı (Kontrol Edilmeyen) Alanlar</Text>
+                <Text style={styles.detailMutedText}>{viewModel.scopeLimitationLead}</Text>
+                <View style={styles.bulletList}>
+                  {viewModel.notCheckedScopeItems.map((scopeItem, index) => (
+                    <Text key={`not-checked-${index}`} style={styles.detailItemText}>
+                      • {scopeItem}
+                    </Text>
+                  ))}
                 </View>
-              )}
+              </View>
 
               <View style={styles.detailBlock}>
                 <Text style={styles.detailBlockTitle}>Değerlendirme Kaynakları</Text>
@@ -618,10 +779,8 @@ export function ProductVerificationPanel({
                     {boundResult.sources.map((source) => {
                       const safeUrl = getSafeSourceUrl(source.url);
                       const metaLine = [
-                        source.publisher,
                         source.documentType,
-                        source.referenceCode,
-                        source.lastUpdated ? `Güncelleme: ${source.lastUpdated}` : undefined,
+                        source.section ? `Bölüm: ${source.section}` : undefined,
                       ]
                         .filter(Boolean)
                         .join(' · ');
@@ -996,6 +1155,8 @@ const styles = StyleSheet.create({
   outcomeHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
   },
   outcomeTitle: {
     fontSize: FontSizes.md,
@@ -1040,21 +1201,35 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
-  allergenChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: Colors.dangerSoft,
+  warningList: {
+    gap: 10,
+  },
+  warningCard: {
+    backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.danger,
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    borderRadius: 12,
+    padding: 12,
+    gap: 8,
   },
-  allergenChipText: {
-    fontSize: FontSizes.xs,
-    fontWeight: '600',
-    color: Colors.danger,
+  warningHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  warningIngredientRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  warningIngredientName: {
+    fontSize: FontSizes.sm,
+    fontWeight: '700',
+    color: Colors.text,
+    flexShrink: 1,
   },
   sourcesList: {
     gap: 10,

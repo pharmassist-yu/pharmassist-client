@@ -266,7 +266,7 @@ export default function MedicationDetailsScreen() {
       ? fetchResult
       : { status: 'loading' };
 
-  const { session, sessionId, signOut } = useAuth();
+  const { session, sessionId, signOut, updateTcknRegistered } = useAuth();
   const activeAccountId = session?.patient.userId ?? null;
   const activeAccount = useMemo<AccountContext | null>(
     () => (activeAccountId ? { accountId: activeAccountId, sessionId } : null),
@@ -280,6 +280,12 @@ export default function MedicationDetailsScreen() {
   const [verificationState, setVerificationState] = useState<ProductVerificationState>(() =>
     createInitialProductVerificationState(activeAccount),
   );
+
+  useEffect(() => {
+    if (verificationState.phase === 'error' && verificationState.error?.code === 'TCKN_REQUIRED') {
+      updateTcknRegistered(false);
+    }
+  }, [verificationState.phase, verificationState.error?.code, updateTcknRegistered]);
 
   useEffect(() => {
     const controller = createProductVerificationController({
@@ -349,6 +355,11 @@ export default function MedicationDetailsScreen() {
     verificationControllerRef.current?.cancel();
     void signOut();
   }, [signOut]);
+
+  const handleGoToHealthProfile = useCallback(() => {
+    verificationControllerRef.current?.cancel();
+    router.push('/health-profile');
+  }, []);
 
   const renderHeader = () => {
     if (isDesktop) {
@@ -637,6 +648,7 @@ export default function MedicationDetailsScreen() {
           onRetry={handleRetryAssessment}
           onSelectAlternative={handleBackToSearch}
           onReauthenticate={handleReauthenticate}
+          onGoToHealthProfile={handleGoToHealthProfile}
         />
 
         {/* Core Modules (Web: 2-column grid matching Figma; Row 3 reserved for future Interactions & Equivalents issues) */}

@@ -2,13 +2,14 @@ import { ApiError, apiRequest } from '@/services/api';
 import {
   AllergyAssessmentContractError,
   AllergyAssessmentNotAssessedError,
+  NOT_ASSESSED_REASON_DESCRIPTIONS,
   parseAllergyAssessmentResponse,
   type AllergyAssessmentResult,
 } from '@/services/allergyAssessmentContract';
 import { isValidMedicationId } from '@/services/medicationDetailsContract';
 
-// TODO(SCRUM-139/S6-08): Confirm exact endpoint path and payload fields with backend S6-08 contract
-export const ALLERGY_ASSESSMENT_ENDPOINT = '/api/v1/allergy-assessments';
+export const ALLERGY_ASSESSMENT_ENDPOINT =
+  '/api/v1/profile/risk-assessment/active-ingredient-allergy';
 const ALLERGY_ASSESSMENT_TIMEOUT_MS = 10000;
 
 export type AllergyAssessmentErrorCode =
@@ -17,8 +18,10 @@ export type AllergyAssessmentErrorCode =
   | 'NOT_FOUND'
   | 'NOT_ASSESSED'
   | 'UNAUTHORIZED'
+  | 'TCKN_REQUIRED'
   | 'FORBIDDEN'
   | 'RATE_LIMITED'
+  | 'SERVICE_UNAVAILABLE'
   | 'TIMEOUT'
   | 'NETWORK_ERROR'
   | 'SERVER_ERROR'
@@ -77,7 +80,60 @@ function isAbortLikeError(error: unknown, signal?: AbortSignal): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readBackendErrorCode(data: unknown): string | undefined {
+  if (!isRecord(data) || typeof data.code !== 'string') {
+    return undefined;
+  }
+  const trimmed = data.code.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function readBackendNotAssessedReason(
+  data: unknown,
+): 'CATALOG_UNAVAILABLE' | 'PROFILE_UNAVAILABLE' | undefined {
+  if (!isRecord(data) || data.assessmentStatus !== 'NOT_ASSESSED') {
+    return undefined;
+  }
+  if (data.reason === 'CATALOG_UNAVAILABLE' || data.reason === 'PROFILE_UNAVAILABLE') {
+    return data.reason;
+  }
+  return undefined;
+}
+
+function mapNotAssessedError(error: AllergyAssessmentNotAssessedError): AllergyAssessmentError {
+  if (error.reason === 'PRODUCT_NOT_AVAILABLE') {
+    return new AllergyAssessmentError(error.message, {
+      code: 'NOT_FOUND',
+      retryable: false,
+      userMessage: error.userMessage,
+      reasonCodes: error.reasonCodes,
+    });
+  }
+
+  if (error.reason === 'CATALOG_UNAVAILABLE' || error.reason === 'PROFILE_UNAVAILABLE') {
+    return new AllergyAssessmentError(error.message, {
+      code: 'SERVICE_UNAVAILABLE',
+      retryable: true,
+      userMessage: error.userMessage,
+      reasonCodes: error.reasonCodes,
+    });
+  }
+
+  return new AllergyAssessmentError(error.message, {
+    code: 'NOT_ASSESSED',
+    retryable: false,
+    userMessage: error.userMessage,
+    reasonCodes: error.reasonCodes,
+  });
+}
+
 function mapApiError(error: ApiError): AllergyAssessmentError {
+  const backendCode = readBackendErrorCode(error.data);
+
   if (error.code === 'TIMEOUT') {
     return new AllergyAssessmentError(error.message, {
       code: 'TIMEOUT',
@@ -95,7 +151,15 @@ function mapApiError(error: ApiError): AllergyAssessmentError {
     });
   }
 
-  if (error.code === 'CONFIG_ERROR') {
+  if (error.code === 'INVALID_RESPONSE') {
+    return new AllergyAssessmentError(error.message, {
+      code: 'INVALID_RESPONSE',
+      retryable: true,
+      userMessage: 'Alerji kontrolü sonucu beklenen biçimde alınamadı. Lütfen tekrar deneyin.',
+    });
+  }
+
+  if (error.code === 'CONFIG_ERROR' || error.code === 'PENDING_LOGOUT') {
     return new AllergyAssessmentError(error.message, {
       code: 'CONFIG_ERROR',
       retryable: false,
@@ -108,16 +172,65 @@ function mapApiError(error: ApiError): AllergyAssessmentError {
       code: 'UNAUTHORIZED',
       status: 401,
       retryable: false,
+      reasonCodes: backendCode ? [backendCode] : undefined,
       userMessage: 'Oturum doğrulaması başarısız oldu. Lütfen yeniden giriş yapın.',
     });
   }
 
   if (error.status === 403) {
+    if (backendCode === 'TCKN_REQUIRED') {
+      return new AllergyAssessmentError(error.message, {
+        code: 'TCKN_REQUIRED',
+        status: 403,
+        retryable: false,
+        reasonCodes: ['TCKN_REQUIRED'],
+        userMessage:
+          'Alerji kontrolü yapabilmek için hesabınızda doğrulanmış TCKN kaydı bulunması gerekir.',
+      });
+    }
+
+    if (backendCode === 'CSRF_INVALID') {
+      return new AllergyAssessmentError(error.message, {
+        code: 'FORBIDDEN',
+        status: 403,
+        retryable: false,
+        reasonCodes: ['CSRF_INVALID'],
+        userMessage: 'Güvenlik doğrulaması başarısız oldu. Lütfen yeniden giriş yapın.',
+      });
+    }
+
     return new AllergyAssessmentError(error.message, {
       code: 'FORBIDDEN',
       status: 403,
       retryable: false,
+      reasonCodes: backendCode ? [backendCode] : undefined,
       userMessage: 'Bu işlem için oturum yetkiniz doğrulanamadı. Lütfen yeniden giriş yapın.',
+    });
+  }
+
+  if (error.status === 404) {
+    return new AllergyAssessmentError(error.message, {
+      code: 'NOT_FOUND',
+      status: 404,
+      retryable: false,
+      reasonCodes: backendCode ? [backendCode] : undefined,
+      userMessage:
+        'Seçilen ilaç kaydı bulunamadı. Lütfen arama sonuçlarından başka bir ilaç seçin.',
+    });
+  }
+
+  if (
+    error.status === 400 ||
+    error.status === 413 ||
+    error.status === 415 ||
+    error.status === 422
+  ) {
+    return new AllergyAssessmentError(error.message, {
+      code: 'INVALID_REQUEST',
+      status: error.status,
+      retryable: false,
+      reasonCodes: backendCode ? [backendCode] : undefined,
+      userMessage: 'Alerji kontrolü isteği geçersiz parametreler nedeniyle reddedildi.',
     });
   }
 
@@ -130,22 +243,46 @@ function mapApiError(error: ApiError): AllergyAssessmentError {
     });
   }
 
-  if (error.status === 400 || error.status === 422) {
-    return new AllergyAssessmentError(error.message, {
-      code: 'INVALID_REQUEST',
-      status: error.status,
-      retryable: false,
-      userMessage: 'Alerji kontrolü isteği geçersiz parametreler nedeniyle reddedildi.',
-    });
-  }
+  if (error.status === 503) {
+    const notAssessedReason = readBackendNotAssessedReason(error.data);
+    if (notAssessedReason === 'CATALOG_UNAVAILABLE') {
+      return new AllergyAssessmentError(error.message, {
+        code: 'SERVICE_UNAVAILABLE',
+        status: 503,
+        retryable: true,
+        reasonCodes: ['CATALOG_UNAVAILABLE'],
+        userMessage: NOT_ASSESSED_REASON_DESCRIPTIONS.CATALOG_UNAVAILABLE,
+      });
+    }
 
-  if (error.status === 404) {
+    if (notAssessedReason === 'PROFILE_UNAVAILABLE') {
+      return new AllergyAssessmentError(error.message, {
+        code: 'SERVICE_UNAVAILABLE',
+        status: 503,
+        retryable: true,
+        reasonCodes: ['PROFILE_UNAVAILABLE'],
+        userMessage: NOT_ASSESSED_REASON_DESCRIPTIONS.PROFILE_UNAVAILABLE,
+      });
+    }
+
+    if (backendCode === 'AUTH_UNAVAILABLE') {
+      return new AllergyAssessmentError(error.message, {
+        code: 'SERVICE_UNAVAILABLE',
+        status: 503,
+        retryable: true,
+        reasonCodes: ['AUTH_UNAVAILABLE'],
+        userMessage:
+          'Kimlik doğrulama servisine şu anda ulaşılamıyor. Lütfen kısa süre sonra tekrar deneyin.',
+      });
+    }
+
     return new AllergyAssessmentError(error.message, {
-      code: 'NOT_FOUND',
-      status: 404,
-      retryable: false,
+      code: 'SERVICE_UNAVAILABLE',
+      status: 503,
+      retryable: true,
+      reasonCodes: backendCode ? [backendCode] : undefined,
       userMessage:
-        'Seçilen ilaç kaydı bulunamadı. Lütfen arama sonuçlarından başka bir ilaç seçin.',
+        'Alerji kontrolü servisi şu anda geçici olarak kullanılamıyor. Lütfen kısa süre sonra tekrar deneyin.',
     });
   }
 
@@ -154,6 +291,7 @@ function mapApiError(error: ApiError): AllergyAssessmentError {
       code: 'SERVER_ERROR',
       status: error.status,
       retryable: true,
+      reasonCodes: backendCode ? [backendCode] : undefined,
       userMessage:
         'Alerji kontrolü servisi şu anda geçici bir sorun yaşıyor. Lütfen tekrar deneyin.',
     });
@@ -209,7 +347,7 @@ export async function requestLimitedAllergyAssessment(
       method: 'POST',
       csrf: true,
       body: {
-        productId: normalizedProductId,
+        medicationId: normalizedProductId,
         confirmed: true,
       },
       timeoutMs: ALLERGY_ASSESSMENT_TIMEOUT_MS,
@@ -231,12 +369,7 @@ export async function requestLimitedAllergyAssessment(
     }
 
     if (error instanceof AllergyAssessmentNotAssessedError) {
-      throw new AllergyAssessmentError(error.message, {
-        code: 'NOT_ASSESSED',
-        retryable: false,
-        userMessage: error.userMessage,
-        reasonCodes: error.reasonCodes,
-      });
+      throw mapNotAssessedError(error);
     }
 
     if (error instanceof AllergyAssessmentContractError) {

@@ -1,7 +1,7 @@
 import {
   getSafeSourceUrl,
+  isValidMedicationId,
   type MedicationDetails,
-  type SourceVerificationStatus,
   type VerificationStatus,
 } from '@/services/medicationDetailsContract';
 
@@ -50,58 +50,166 @@ export interface ProductVerificationSummary {
   hasGaps: boolean;
 }
 
-export const DEFAULT_ALLERGY_ASSESSMENT_DISCLAIMER =
-  'Bu sınırlı alerji kontrolü yalnızca bilgilendirme amaçlıdır; doktor veya eczacı tavsiyesinin yerine geçmez. İlacı kullanmadan önce mutlaka sağlık profesyonelinize danışın.';
-
 export type AllergyAssessmentOutcome = 'match_found' | 'no_match_found' | 'incomplete';
 
-// TODO(SCRUM-139/S6-08): Confirm exact wire enum names with backend S6-08 contract
-export const OUTCOME_WIRE_MAP: Readonly<Record<string, AllergyAssessmentOutcome>> = Object.freeze({
-  MATCH_FOUND: 'match_found',
-  NO_MATCH_FOUND: 'no_match_found',
-  INCOMPLETE: 'incomplete',
+export type AllergyAssessmentStatus = 'complete' | 'incomplete';
+
+export type AssessmentStatusWire = 'COMPLETE' | 'INCOMPLETE' | 'NOT_ASSESSED';
+
+export type NotAssessedReason =
+  'NOT_CONFIRMED' | 'PRODUCT_NOT_AVAILABLE' | 'PROFILE_UNAVAILABLE' | 'CATALOG_UNAVAILABLE';
+
+export type AssessmentVerificationWire = 'VERIFIED' | 'UNVERIFIED';
+
+export type AllergyListStatusWire = 'NOT_RECORDED' | 'NONE_REPORTED' | 'PRESENT';
+
+export type WarningSourceStatusWire = 'CURRENT_KUB' | 'CURRENT_KUB_NOT_FOUND';
+
+export type NoMatchBasisWire = 'NO_MATCHING_INGREDIENT' | 'NONE_REPORTED';
+
+export type AllergyCheckCode =
+  | 'PRODUCT_RECORD_NOT_VERIFIED'
+  | 'COMPONENT_NOT_VERIFIED'
+  | 'COMPONENT_SOURCE_MISSING'
+  | 'NO_COMPONENTS'
+  | 'ALLERGY_LIST_NOT_RECORDED'
+  | 'ALLERGY_REFERENCE_UNKNOWN'
+  | 'MOIETY_MAPPING_MISSING'
+  | 'MOIETY_MATCH_NOT_EVALUATED';
+
+export type NotCheckedScopeCode =
+  'EXCIPIENTS' | 'INTERACTIONS' | 'EQUIVALENTS' | 'DOSE' | 'CROSS_REACTIVITY';
+
+export const NOT_ASSESSED_WIRE_STATUS = 'NOT_ASSESSED';
+
+export const NOT_ASSESSED_REASON_DESCRIPTIONS: Readonly<Record<NotAssessedReason, string>> =
+  Object.freeze({
+    NOT_CONFIRMED: 'İlaç doğrulama onayı alınmadan alerji değerlendirmesi yapılmaz.',
+    PRODUCT_NOT_AVAILABLE:
+      'Seçilen ilaç değerlendirme için şu anda katalogda kullanılamıyor. Lütfen başka bir ilaç seçin.',
+    PROFILE_UNAVAILABLE:
+      'Sağlık profili verilerine şu anda ulaşılamıyor. Lütfen kısa süre sonra tekrar deneyin.',
+    CATALOG_UNAVAILABLE:
+      'İlaç katalog servisine şu anda ulaşılamıyor. Lütfen kısa süre sonra tekrar deneyin.',
+  });
+
+export const CHECK_CODE_DESCRIPTIONS: Readonly<Record<AllergyCheckCode, string>> = Object.freeze({
+  PRODUCT_RECORD_NOT_VERIFIED: 'İlaç katalog kaydı resmi kaynaklarla tam olarak doğrulanmamıştır.',
+  COMPONENT_NOT_VERIFIED: 'İlacın bir veya daha fazla etken madde bileşeni henüz doğrulanmamıştır.',
+  COMPONENT_SOURCE_MISSING:
+    'Bir veya daha fazla etken madde için güncel KÜB (Kısa Ürün Bilgisi) kaynağı bulunamadı.',
+  NO_COMPONENTS: 'Bu ilaç için katalogda kontrol edilebilir etken madde kaydı bulunmamaktadır.',
+  ALLERGY_LIST_NOT_RECORDED: 'Sağlık profilinizde alerji durumu henüz kaydedilmemiştir.',
+  ALLERGY_REFERENCE_UNKNOWN:
+    'Profilinizdeki bir veya daha fazla alerji kaydı standart etken madde referansıyla eşleştirilemedi.',
+  MOIETY_MAPPING_MISSING:
+    'Bazı bileşenler için etken madde temel grup (moiety) eşlemesi eksik olduğundan tam karşılaştırma yapılamadı.',
+  MOIETY_MATCH_NOT_EVALUATED:
+    'Aynı etken madde dışındaki kimyasal grup ve türev ilişkileri değerlendirilemedi.',
 });
 
-export const NOT_ASSESSED_WIRE_OUTCOME = 'NOT_ASSESSED';
+export const NOT_CHECKED_SCOPE_DESCRIPTIONS: Readonly<Record<NotCheckedScopeCode, string>> =
+  Object.freeze({
+    EXCIPIENTS: 'Yardımcı maddeler (laktoz, gluten, koruyucu, boyar madde vb.)',
+    INTERACTIONS: 'İlaç-ilaç ve ilaç-hastalık etkileşimleri',
+    EQUIVALENTS: 'Eşdeğer / muadil ilaç karşılaştırması',
+    DOSE: 'Doz miktarı, kullanım sıklığı ve yaş/kilo uygunluğu',
+    CROSS_REACTIVITY: 'Farklı etken maddeler arası çapraz alerji / reaksiyon riski',
+  });
 
-export const REASON_CODE_DESCRIPTIONS: Readonly<Record<string, string>> = Object.freeze({
-  PRODUCT_RECORD_NOT_VERIFIED: 'İlaç kaydı henüz resmi kaynaklarla tam olarak doğrulanmamıştır.',
-  ALLERGY_LIST_NOT_RECORDED: 'Sağlık profilinizde kayıtlı bir alerji listesi bulunmamaktadır.',
-  NOT_CONFIRMED: 'İlaç doğrulama onayı alınmadan alerji değerlendirmesi yapılmaz.',
-});
-
-export const UNKNOWN_REASON_CODE_FALLBACK_MESSAGE =
-  'Değerlendirme kapsamını sınırlayan ek bir sistem kısıtı bildirildi.';
-
-export const DEFAULT_INCOMPLETE_UNCHECKED_FACTOR =
-  'Mevcut kayıt veya profil bilgileri sınırlı olduğundan değerlendirme tam olarak tamamlanamadı.';
-
-export interface AllergyAssessmentReason {
+export interface AssessmentNotice {
   code: string;
-  message: string;
+  version: string;
+  approved: boolean;
+  text: string;
 }
 
 export interface AllergyAssessmentSource {
   id: string;
   title: string;
-  publisher?: string;
   documentType?: string;
-  referenceCode?: string;
-  lastUpdated?: string;
+  section?: string;
   url?: string;
-  verificationStatus?: SourceVerificationStatus;
+}
+
+export interface AllergyAssessmentWarning {
+  riskType: 'ACTIVE_INGREDIENT_ALLERGY';
+  allergyIngredientId: string;
+  componentIngredientId: string;
+  ingredientName: string;
+  matchBasis: 'SAME_INGREDIENT';
+  componentVerification: AssessmentVerificationWire;
+  allergyRetired: boolean;
+  sourceStatus: WarningSourceStatusWire;
+  source: AllergyAssessmentSource | null;
+  message: string;
+}
+
+export interface AllergyUnavailableCheckPair {
+  allergyIngredientId: string;
+  componentIngredientId: string;
+}
+
+export interface AllergyUnavailableCheck {
+  code: AllergyCheckCode;
+  message: string;
+  ingredientIds: string[];
+  pairs: AllergyUnavailableCheckPair[];
+}
+
+export interface AllergyCheckedComponent {
+  ingredientId: string;
+  name: string | null;
+  verification: AssessmentVerificationWire;
+  sourceId: string | null;
+}
+
+export interface AllergyCheckedScope {
+  datasetVersionId: string;
+  allergyListStatus: AllergyListStatusWire;
+  checkedAllergyIngredientIds: string[];
+  checkedComponents: AllergyCheckedComponent[];
+  matchBasis: ['SAME_INGREDIENT'];
+  notChecked: NotCheckedScopeCode[];
+}
+
+export interface AllergyNoMatch {
+  basis: NoMatchBasisWire;
+  message: string;
+}
+
+export interface AllergyNotCheckedItem {
+  code: NotCheckedScopeCode;
+  label: string;
+}
+
+export interface AllergyAssessmentReason {
+  code: AllergyCheckCode;
+  message: string;
+}
+
+export interface AllergyAssessmentMedicationRef {
+  id: string;
+  name: string | null;
+  catalogStatus: AssessmentVerificationWire;
 }
 
 export interface AllergyAssessmentResult {
   productId: string;
+  medication: AllergyAssessmentMedicationRef;
+  assessmentStatus: AllergyAssessmentStatus;
   outcome: AllergyAssessmentOutcome;
+  warnings: AllergyAssessmentWarning[];
   matchedAllergens: string[];
-  reasonCodes: string[];
+  noMatch: AllergyNoMatch | null;
+  unavailableChecks: AllergyUnavailableCheck[];
+  reasonCodes: AllergyCheckCode[];
   reasons: AllergyAssessmentReason[];
-  uncheckedFactors: string[];
+  checkedScope: AllergyCheckedScope;
+  notCheckedScope: AllergyNotCheckedItem[];
   sources: AllergyAssessmentSource[];
+  notice: AssessmentNotice;
   disclaimer: string;
-  assessedAt?: string;
 }
 
 export class AllergyAssessmentContractError extends Error {
@@ -112,20 +220,18 @@ export class AllergyAssessmentContractError extends Error {
 }
 
 export class AllergyAssessmentNotAssessedError extends Error {
-  readonly reasonCodes: string[];
-  readonly reasonMessages: string[];
+  readonly reason: NotAssessedReason;
+  readonly reasonCodes: NotAssessedReason[];
+  readonly notice: AssessmentNotice;
   readonly userMessage: string;
 
-  constructor(reasonCodes: string[], reasonMessages: string[]) {
-    super(
-      `Backend returned ${NOT_ASSESSED_WIRE_OUTCOME} (${reasonCodes.join(', ') || 'no reason codes'}).`,
-    );
+  constructor(reason: NotAssessedReason, notice: AssessmentNotice) {
+    super(`Backend returned ${NOT_ASSESSED_WIRE_STATUS} (${reason}).`);
     this.name = 'AllergyAssessmentNotAssessedError';
-    this.reasonCodes = reasonCodes;
-    this.reasonMessages = reasonMessages;
-    this.userMessage =
-      reasonMessages[0] ??
-      'İlaç doğrulama onayı alınmadan alerji değerlendirmesi gerçekleştirilemedi.';
+    this.reason = reason;
+    this.reasonCodes = [reason];
+    this.notice = notice;
+    this.userMessage = NOT_ASSESSED_REASON_DESCRIPTIONS[reason];
   }
 }
 
@@ -322,25 +428,20 @@ export function buildProductVerificationSummary(
   };
 }
 
-export function describeAllergyAssessmentReasonCode(code: string): string {
-  const normalized = code.trim();
-  if (Object.prototype.hasOwnProperty.call(REASON_CODE_DESCRIPTIONS, normalized)) {
-    return REASON_CODE_DESCRIPTIONS[normalized];
-  }
-  return UNKNOWN_REASON_CODE_FALLBACK_MESSAGE;
+function hasOwn<T extends object>(obj: T, key: string): key is Extract<keyof T, string> {
+  return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-function readIdentifier(value: unknown, fieldName: string): string {
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (trimmed.length > 0) {
-      return trimmed;
-    }
-  }
-  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
-    return String(value);
-  }
-  fail(`Field "${fieldName}" must be a non-empty identifier.`);
+function isAbsent(value: unknown): value is null | undefined {
+  return value === null || value === undefined;
+}
+
+export function describeAllergyCheckCode(code: AllergyCheckCode): string {
+  return CHECK_CODE_DESCRIPTIONS[code];
+}
+
+export function describeNotCheckedScopeCode(code: NotCheckedScopeCode): string {
+  return NOT_CHECKED_SCOPE_DESCRIPTIONS[code];
 }
 
 function readRequiredString(value: unknown, fieldName: string): string {
@@ -355,7 +456,7 @@ function readRequiredString(value: unknown, fieldName: string): string {
 }
 
 function readOptionalString(value: unknown, fieldName: string): string | undefined {
-  if (value === null || value === undefined) {
+  if (isAbsent(value)) {
     return undefined;
   }
   if (typeof value !== 'string') {
@@ -363,6 +464,332 @@ function readOptionalString(value: unknown, fieldName: string): string | undefin
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function readDecimalId(value: unknown, fieldName: string): string {
+  if (typeof value !== 'string' || value.trim() !== value || !isValidMedicationId(value)) {
+    fail(`Field "${fieldName}" must be a valid decimal identifier string.`);
+  }
+  return value;
+}
+
+function readBoolean(value: unknown, fieldName: string): boolean {
+  if (typeof value !== 'boolean') {
+    fail(`Field "${fieldName}" must be a boolean.`);
+  }
+  return value;
+}
+
+function readVerificationWire(value: unknown, fieldName: string): AssessmentVerificationWire {
+  if (value === 'VERIFIED' || value === 'UNVERIFIED') {
+    return value;
+  }
+  fail(`Field "${fieldName}" must be VERIFIED or UNVERIFIED.`);
+}
+
+function readDecimalIdArray(value: unknown, fieldName: string): string[] {
+  if (!Array.isArray(value)) {
+    fail(`Field "${fieldName}" must be an array.`);
+  }
+  return value.map((entry, index) => readDecimalId(entry, `${fieldName}[${index}]`));
+}
+
+function parseNotice(raw: unknown): AssessmentNotice {
+  if (!isPlainObject(raw)) {
+    fail('Field "notice" must be an object.');
+  }
+  return {
+    code: readRequiredString(raw.code, 'notice.code'),
+    version: readRequiredString(raw.version, 'notice.version'),
+    approved: readBoolean(raw.approved, 'notice.approved'),
+    text: readRequiredString(raw.text, 'notice.text'),
+  };
+}
+
+function parseMedicationRef(
+  raw: unknown,
+  expectedProductId: string,
+): AllergyAssessmentMedicationRef {
+  if (!isPlainObject(raw)) {
+    fail('Field "medication" must be an object.');
+  }
+  const id = readDecimalId(raw.id, 'medication.id');
+  if (id !== expectedProductId) {
+    fail(
+      `Allergy assessment medication.id mismatch: expected "${expectedProductId}", received "${id}".`,
+    );
+  }
+  const name = readOptionalString(raw.name, 'medication.name') ?? null;
+  const catalogStatus = readVerificationWire(raw.catalogStatus, 'medication.catalogStatus');
+  return { id, name, catalogStatus };
+}
+
+function parseSource(raw: unknown, fieldPrefix: string): AllergyAssessmentSource {
+  if (!isPlainObject(raw)) {
+    fail(`Field "${fieldPrefix}" must be an object.`);
+  }
+  const id = readRequiredString(raw.sourceId, `${fieldPrefix}.sourceId`);
+  const documentType = readOptionalString(raw.documentType, `${fieldPrefix}.documentType`);
+  const rawTitle = readOptionalString(raw.title, `${fieldPrefix}.title`);
+  const section = readOptionalString(raw.section, `${fieldPrefix}.section`);
+  const rawUrl = readOptionalString(raw.url, `${fieldPrefix}.url`);
+  const safeUrl = rawUrl ? (getSafeSourceUrl(rawUrl) ?? undefined) : undefined;
+
+  return {
+    id,
+    title: rawTitle ?? documentType ?? 'Güncel KÜB Belgesi',
+    ...(documentType ? { documentType } : {}),
+    ...(section ? { section } : {}),
+    ...(safeUrl ? { url: safeUrl } : {}),
+  };
+}
+
+function parseCheckedScope(raw: unknown): AllergyCheckedScope {
+  if (!isPlainObject(raw)) {
+    fail('Field "checkedScope" must be an object.');
+  }
+
+  const datasetVersionId = readRequiredString(
+    raw.datasetVersionId,
+    'checkedScope.datasetVersionId',
+  );
+
+  if (
+    raw.allergyListStatus !== 'NOT_RECORDED' &&
+    raw.allergyListStatus !== 'NONE_REPORTED' &&
+    raw.allergyListStatus !== 'PRESENT'
+  ) {
+    fail(`Invalid checkedScope.allergyListStatus "${String(raw.allergyListStatus)}".`);
+  }
+  const allergyListStatus: AllergyListStatusWire = raw.allergyListStatus;
+
+  const checkedAllergyIngredientIds = readDecimalIdArray(
+    raw.checkedAllergyIngredientIds,
+    'checkedScope.checkedAllergyIngredientIds',
+  );
+
+  if (!Array.isArray(raw.checkedComponents)) {
+    fail('Field "checkedScope.checkedComponents" must be an array.');
+  }
+  const checkedComponents: AllergyCheckedComponent[] = raw.checkedComponents.map((entry, index) => {
+    if (!isPlainObject(entry)) {
+      fail(`checkedScope.checkedComponents[${index}] must be an object.`);
+    }
+    return {
+      ingredientId: readDecimalId(
+        entry.ingredientId,
+        `checkedScope.checkedComponents[${index}].ingredientId`,
+      ),
+      name: readOptionalString(entry.name, `checkedScope.checkedComponents[${index}].name`) ?? null,
+      verification: readVerificationWire(
+        entry.verification,
+        `checkedScope.checkedComponents[${index}].verification`,
+      ),
+      sourceId:
+        readOptionalString(entry.sourceId, `checkedScope.checkedComponents[${index}].sourceId`) ??
+        null,
+    };
+  });
+
+  if (!Array.isArray(raw.matchBasis) || raw.matchBasis.length !== 1) {
+    fail('Field "checkedScope.matchBasis" must be ["SAME_INGREDIENT"].');
+  }
+  if (raw.matchBasis[0] !== 'SAME_INGREDIENT') {
+    fail(`Unsupported checkedScope.matchBasis "${String(raw.matchBasis[0])}".`);
+  }
+
+  if (!Array.isArray(raw.notChecked) || raw.notChecked.length === 0) {
+    fail('Field "checkedScope.notChecked" must be a non-empty array.');
+  }
+  const seenNotChecked = new Set<NotCheckedScopeCode>();
+  const notChecked: NotCheckedScopeCode[] = [];
+  for (let index = 0; index < raw.notChecked.length; index += 1) {
+    const entry = raw.notChecked[index];
+    if (typeof entry !== 'string' || !hasOwn(NOT_CHECKED_SCOPE_DESCRIPTIONS, entry)) {
+      fail(`Unknown checkedScope.notChecked[${index}] value "${String(entry)}".`);
+    }
+    if (!seenNotChecked.has(entry)) {
+      seenNotChecked.add(entry);
+      notChecked.push(entry);
+    }
+  }
+
+  return {
+    datasetVersionId,
+    allergyListStatus,
+    checkedAllergyIngredientIds,
+    checkedComponents,
+    matchBasis: ['SAME_INGREDIENT'],
+    notChecked,
+  };
+}
+
+function parseUnavailableChecks(raw: unknown): AllergyUnavailableCheck[] {
+  if (!Array.isArray(raw)) {
+    fail('Field "unavailableChecks" must be an array.');
+  }
+
+  return raw.map((entry, index) => {
+    if (!isPlainObject(entry)) {
+      fail(`unavailableChecks[${index}] must be an object.`);
+    }
+    const rawCode = entry.code;
+    if (typeof rawCode !== 'string' || !hasOwn(CHECK_CODE_DESCRIPTIONS, rawCode)) {
+      fail(`Unknown unavailableChecks[${index}].code "${String(rawCode)}".`);
+    }
+
+    const ingredientIds = readDecimalIdArray(
+      entry.ingredientIds,
+      `unavailableChecks[${index}].ingredientIds`,
+    );
+
+    if (!Array.isArray(entry.pairs)) {
+      fail(`Field "unavailableChecks[${index}].pairs" must be an array.`);
+    }
+    const pairs: AllergyUnavailableCheckPair[] = entry.pairs.map((pair, pairIndex) => {
+      if (!isPlainObject(pair)) {
+        fail(`unavailableChecks[${index}].pairs[${pairIndex}] must be an object.`);
+      }
+      return {
+        allergyIngredientId: readDecimalId(
+          pair.allergyIngredientId,
+          `unavailableChecks[${index}].pairs[${pairIndex}].allergyIngredientId`,
+        ),
+        componentIngredientId: readDecimalId(
+          pair.componentIngredientId,
+          `unavailableChecks[${index}].pairs[${pairIndex}].componentIngredientId`,
+        ),
+      };
+    });
+
+    return {
+      code: rawCode,
+      message: CHECK_CODE_DESCRIPTIONS[rawCode],
+      ingredientIds,
+      pairs,
+    };
+  });
+}
+
+function parseWarnings(
+  raw: unknown,
+  componentNameById: Map<string, string>,
+): AllergyAssessmentWarning[] {
+  if (!Array.isArray(raw)) {
+    fail('Field "warnings" must be an array.');
+  }
+
+  const parsed = raw.map((entry, index): AllergyAssessmentWarning => {
+    if (!isPlainObject(entry)) {
+      fail(`warnings[${index}] must be an object.`);
+    }
+
+    if (entry.riskType !== 'ACTIVE_INGREDIENT_ALLERGY') {
+      fail(`Unsupported warnings[${index}].riskType "${String(entry.riskType)}".`);
+    }
+    if (entry.matchBasis !== 'SAME_INGREDIENT') {
+      fail(`Unsupported warnings[${index}].matchBasis "${String(entry.matchBasis)}".`);
+    }
+
+    const allergyIngredientId = readDecimalId(
+      entry.allergyIngredientId,
+      `warnings[${index}].allergyIngredientId`,
+    );
+    const componentIngredientId = readDecimalId(
+      entry.componentIngredientId,
+      `warnings[${index}].componentIngredientId`,
+    );
+    if (allergyIngredientId !== componentIngredientId) {
+      fail(
+        `warnings[${index}] ingredient ID mismatch for SAME_INGREDIENT ("${allergyIngredientId}" vs "${componentIngredientId}").`,
+      );
+    }
+
+    const rawIngredientName = readOptionalString(
+      entry.ingredientName,
+      `warnings[${index}].ingredientName`,
+    );
+    const ingredientName =
+      rawIngredientName ??
+      componentNameById.get(componentIngredientId) ??
+      `Etken Madde #${componentIngredientId}`;
+
+    const componentVerification = readVerificationWire(
+      entry.componentVerification,
+      `warnings[${index}].componentVerification`,
+    );
+    const allergyRetired = readBoolean(entry.allergyRetired, `warnings[${index}].allergyRetired`);
+
+    if (entry.sourceStatus !== 'CURRENT_KUB' && entry.sourceStatus !== 'CURRENT_KUB_NOT_FOUND') {
+      fail(`Unknown warnings[${index}].sourceStatus "${String(entry.sourceStatus)}".`);
+    }
+    const sourceStatus: WarningSourceStatusWire = entry.sourceStatus;
+
+    let source: AllergyAssessmentSource | null;
+    if (sourceStatus === 'CURRENT_KUB') {
+      if (isAbsent(entry.source)) {
+        fail(`warnings[${index}] has sourceStatus CURRENT_KUB but source is missing.`);
+      }
+      source = parseSource(entry.source, `warnings[${index}].source`);
+    } else {
+      if (!isAbsent(entry.source)) {
+        fail(`warnings[${index}] has sourceStatus CURRENT_KUB_NOT_FOUND but source is non-null.`);
+      }
+      source = null;
+    }
+
+    const message = readRequiredString(entry.message, `warnings[${index}].message`);
+
+    return {
+      riskType: 'ACTIVE_INGREDIENT_ALLERGY',
+      allergyIngredientId,
+      componentIngredientId,
+      ingredientName,
+      matchBasis: 'SAME_INGREDIENT',
+      componentVerification,
+      allergyRetired,
+      sourceStatus,
+      source,
+      message,
+    };
+  });
+
+  // Deterministic clinical priority: active allergies first, then CURRENT_KUB verified sources.
+  return parsed.sort((left, right) => {
+    if (left.allergyRetired !== right.allergyRetired) {
+      return left.allergyRetired ? 1 : -1;
+    }
+    if (left.sourceStatus !== right.sourceStatus) {
+      return left.sourceStatus === 'CURRENT_KUB' ? -1 : 1;
+    }
+    return 0;
+  });
+}
+
+function parseNoMatch(raw: unknown): AllergyNoMatch {
+  if (!isPlainObject(raw)) {
+    fail('Field "noMatch" must be an object.');
+  }
+  if (raw.basis !== 'NO_MATCHING_INGREDIENT' && raw.basis !== 'NONE_REPORTED') {
+    fail(`Unknown noMatch.basis "${String(raw.basis)}".`);
+  }
+  return {
+    basis: raw.basis,
+    message: readRequiredString(raw.message, 'noMatch.message'),
+  };
+}
+
+function deduplicateSources(warnings: AllergyAssessmentWarning[]): AllergyAssessmentSource[] {
+  const byId = new Map<string, AllergyAssessmentSource>();
+  for (const warning of warnings) {
+    if (!warning.source) {
+      continue;
+    }
+    if (!byId.has(warning.source.id)) {
+      byId.set(warning.source.id, warning.source);
+    }
+  }
+  return Array.from(byId.values());
 }
 
 function deduplicateStrings(items: string[]): string[] {
@@ -377,96 +804,12 @@ function deduplicateStrings(items: string[]): string[] {
   return result;
 }
 
-function readStringList(
-  raw: unknown,
-  fieldName: string,
-  options: { allowEmptyEntries?: boolean } = {},
-): string[] {
-  if (raw === null || raw === undefined) {
-    return [];
-  }
-  if (!Array.isArray(raw)) {
-    fail(`Field "${fieldName}" must be an array of strings.`);
-  }
-
-  const values: string[] = [];
-  for (let index = 0; index < raw.length; index += 1) {
-    const entry = raw[index];
-    if (typeof entry !== 'string') {
-      fail(`Field "${fieldName}[${index}]" must be a string.`);
-    }
-    const trimmed = entry.trim();
-    if (trimmed.length === 0) {
-      if (options.allowEmptyEntries) {
-        continue;
-      }
-      fail(`Field "${fieldName}[${index}]" must not be empty.`);
-    }
-    values.push(trimmed);
-  }
-
-  return deduplicateStrings(values);
-}
-
-function parseSources(raw: unknown): AllergyAssessmentSource[] {
-  if (raw === null || raw === undefined) {
-    return [];
-  }
-  if (!Array.isArray(raw)) {
-    fail('Field "sources" must be an array.');
-  }
-
-  const seenIds = new Set<string>();
-  return raw.map((entry, index) => {
-    if (!isPlainObject(entry)) {
-      fail(`Source at index ${index} must be an object.`);
-    }
-
-    const id = readIdentifier(entry.id, `sources[${index}].id`);
-    if (seenIds.has(id)) {
-      fail(`Duplicate source ID "${id}" in allergy assessment response.`);
-    }
-    seenIds.add(id);
-
-    const title = readRequiredString(entry.title, `sources[${index}].title`);
-    const publisher = readOptionalString(entry.publisher, `sources[${index}].publisher`);
-    const documentType = readOptionalString(entry.documentType, `sources[${index}].documentType`);
-    const referenceCode = readOptionalString(
-      entry.referenceCode,
-      `sources[${index}].referenceCode`,
-    );
-    const lastUpdated = readOptionalString(entry.lastUpdated, `sources[${index}].lastUpdated`);
-    const rawUrl = readOptionalString(entry.url, `sources[${index}].url`);
-    const safeUrl = rawUrl ? (getSafeSourceUrl(rawUrl) ?? undefined) : undefined;
-
-    let verificationStatus: SourceVerificationStatus | undefined;
-    if (entry.verificationStatus !== undefined && entry.verificationStatus !== null) {
-      if (entry.verificationStatus === 'verified' || entry.verificationStatus === 'unverified') {
-        verificationStatus = entry.verificationStatus;
-      } else {
-        fail(`Source at index ${index} has invalid verificationStatus.`);
-      }
-    }
-
-    return {
-      id,
-      title,
-      ...(publisher ? { publisher } : {}),
-      ...(documentType ? { documentType } : {}),
-      ...(referenceCode ? { referenceCode } : {}),
-      ...(lastUpdated ? { lastUpdated } : {}),
-      ...(safeUrl ? { url: safeUrl } : {}),
-      ...(verificationStatus ? { verificationStatus } : {}),
-    };
-  });
-}
-
 export function parseAllergyAssessmentResponse(
   payload: unknown,
   expectedProductId: string,
 ): AllergyAssessmentResult {
-  if (typeof expectedProductId !== 'string' || expectedProductId.trim().length === 0) {
-    fail('Expected product ID must be a non-empty string.');
+  if (typeof expectedProductId !== 'string' || !isValidMedicationId(expectedProductId.trim())) {
+    fail('Expected product ID must be a valid decimal medication identifier.');
   }
   const normalizedExpectedId = expectedProductId.trim();
 
@@ -474,64 +817,122 @@ export function parseAllergyAssessmentResponse(
     fail('Allergy assessment response payload must be an object.');
   }
 
-  if (payload.productId !== undefined && payload.productId !== null) {
-    const responseProductId = readIdentifier(payload.productId, 'productId');
-    if (responseProductId !== normalizedExpectedId) {
-      fail(
-        `Allergy assessment productId mismatch: expected "${normalizedExpectedId}", received "${responseProductId}".`,
-      );
+  const rawStatus = readRequiredString(payload.assessmentStatus, 'assessmentStatus');
+  if (rawStatus !== 'COMPLETE' && rawStatus !== 'INCOMPLETE' && rawStatus !== 'NOT_ASSESSED') {
+    fail(`Unknown assessmentStatus "${rawStatus}".`);
+  }
+
+  const notice = parseNotice(payload.notice);
+
+  if (!Array.isArray(payload.warnings)) {
+    fail('Field "warnings" must be an array.');
+  }
+  if (!Array.isArray(payload.unavailableChecks)) {
+    fail('Field "unavailableChecks" must be an array.');
+  }
+
+  if (rawStatus === NOT_ASSESSED_WIRE_STATUS) {
+    const rawReason = readRequiredString(payload.reason, 'reason');
+    if (!hasOwn(NOT_ASSESSED_REASON_DESCRIPTIONS, rawReason)) {
+      fail(`Unknown NOT_ASSESSED reason "${rawReason}".`);
+    }
+    if (!isAbsent(payload.medication)) {
+      fail('NOT_ASSESSED response must have medication = null.');
+    }
+    if (!isAbsent(payload.checkedScope)) {
+      fail('NOT_ASSESSED response must have checkedScope = null.');
+    }
+    if (!isAbsent(payload.noMatch)) {
+      fail('NOT_ASSESSED response must have noMatch = null.');
+    }
+    if (payload.warnings.length > 0 || payload.unavailableChecks.length > 0) {
+      fail('NOT_ASSESSED response must not include warnings or unavailableChecks.');
+    }
+    throw new AllergyAssessmentNotAssessedError(rawReason, notice);
+  }
+
+  if (!isAbsent(payload.reason)) {
+    fail(`${rawStatus} response must have reason = null.`);
+  }
+
+  const medication = parseMedicationRef(payload.medication, normalizedExpectedId);
+  const checkedScope = parseCheckedScope(payload.checkedScope);
+  const unavailableChecks = parseUnavailableChecks(payload.unavailableChecks);
+
+  const componentNameById = new Map<string, string>();
+  for (const component of checkedScope.checkedComponents) {
+    if (component.name) {
+      componentNameById.set(component.ingredientId, component.name);
     }
   }
 
-  const rawOutcome = readRequiredString(payload.outcome, 'outcome');
-  const reasonCodes = readStringList(payload.reasonCodes, 'reasonCodes');
+  const warnings = parseWarnings(payload.warnings, componentNameById);
 
-  if (rawOutcome === NOT_ASSESSED_WIRE_OUTCOME) {
-    const effectiveCodes = reasonCodes.length > 0 ? reasonCodes : ['NOT_CONFIRMED'];
-    const reasonMessages = effectiveCodes.map(describeAllergyAssessmentReasonCode);
-    throw new AllergyAssessmentNotAssessedError(effectiveCodes, reasonMessages);
-  }
-
-  if (!Object.prototype.hasOwnProperty.call(OUTCOME_WIRE_MAP, rawOutcome)) {
-    fail(`Unknown allergy assessment outcome "${rawOutcome}".`);
-  }
-
-  const outcome = OUTCOME_WIRE_MAP[rawOutcome];
-  const matchedAllergens = readStringList(payload.matchedAllergens, 'matchedAllergens');
-  const reasons: AllergyAssessmentReason[] = reasonCodes.map((code) => ({
-    code,
-    message: describeAllergyAssessmentReasonCode(code),
-  }));
-
-  const backendUncheckedFactors = readStringList(payload.uncheckedFactors, 'uncheckedFactors', {
-    allowEmptyEntries: true,
-  });
-
-  let uncheckedFactors: string[];
-  if (backendUncheckedFactors.length > 0) {
-    uncheckedFactors = backendUncheckedFactors;
-  } else if (reasons.length > 0) {
-    uncheckedFactors = deduplicateStrings(reasons.map((reason) => reason.message));
-  } else if (outcome === 'incomplete') {
-    uncheckedFactors = [DEFAULT_INCOMPLETE_UNCHECKED_FACTOR];
+  let noMatch: AllergyNoMatch | null = null;
+  if (rawStatus === 'COMPLETE') {
+    if (unavailableChecks.length > 0) {
+      fail('COMPLETE response must not contain unavailableChecks.');
+    }
+    if (warnings.length === 0) {
+      if (isAbsent(payload.noMatch)) {
+        fail('COMPLETE response without warnings must include noMatch.');
+      }
+      noMatch = parseNoMatch(payload.noMatch);
+    } else if (!isAbsent(payload.noMatch)) {
+      fail('COMPLETE response with warnings must have noMatch = null.');
+    }
   } else {
-    uncheckedFactors = [];
+    if (unavailableChecks.length === 0) {
+      fail('INCOMPLETE response must contain at least one unavailableCheck.');
+    }
+    if (!isAbsent(payload.noMatch)) {
+      fail('INCOMPLETE response must have noMatch = null.');
+    }
   }
 
-  const sources = parseSources(payload.sources);
-  const backendDisclaimer = readOptionalString(payload.disclaimer, 'disclaimer');
-  const disclaimer = backendDisclaimer ?? DEFAULT_ALLERGY_ASSESSMENT_DISCLAIMER;
-  const assessedAt = readOptionalString(payload.assessedAt, 'assessedAt');
+  // Explicit clinical priority: never hide allergy warnings behind incomplete status.
+  const assessmentStatus: AllergyAssessmentStatus =
+    rawStatus === 'COMPLETE' ? 'complete' : 'incomplete';
+  const outcome: AllergyAssessmentOutcome =
+    warnings.length > 0
+      ? 'match_found'
+      : assessmentStatus === 'incomplete'
+        ? 'incomplete'
+        : 'no_match_found';
+
+  const seenCheckCodes = new Set<AllergyCheckCode>();
+  const reasonCodes: AllergyCheckCode[] = [];
+  const reasons: AllergyAssessmentReason[] = [];
+  for (const check of unavailableChecks) {
+    if (!seenCheckCodes.has(check.code)) {
+      seenCheckCodes.add(check.code);
+      reasonCodes.push(check.code);
+      reasons.push({ code: check.code, message: check.message });
+    }
+  }
+
+  const matchedAllergens = deduplicateStrings(warnings.map((warning) => warning.ingredientName));
+  const sources = deduplicateSources(warnings);
+  const notCheckedScope: AllergyNotCheckedItem[] = checkedScope.notChecked.map((code) => ({
+    code,
+    label: NOT_CHECKED_SCOPE_DESCRIPTIONS[code],
+  }));
 
   return {
     productId: normalizedExpectedId,
+    medication,
+    assessmentStatus,
     outcome,
+    warnings,
     matchedAllergens,
+    noMatch,
+    unavailableChecks,
     reasonCodes,
     reasons,
-    uncheckedFactors,
+    checkedScope,
+    notCheckedScope,
     sources,
-    disclaimer,
-    ...(assessedAt ? { assessedAt } : {}),
+    notice,
+    disclaimer: notice.text,
   };
 }

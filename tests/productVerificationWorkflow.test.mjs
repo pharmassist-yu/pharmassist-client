@@ -4,16 +4,20 @@ import {
   AllergyAssessmentContractError,
   AllergyAssessmentNotAssessedError,
   buildProductVerificationSummary,
-  DEFAULT_ALLERGY_ASSESSMENT_DISCLAIMER,
-  DEFAULT_INCOMPLETE_UNCHECKED_FACTOR,
+  CHECK_CODE_DESCRIPTIONS,
+  NOT_ASSESSED_REASON_DESCRIPTIONS,
+  NOT_CHECKED_SCOPE_DESCRIPTIONS,
   parseAllergyAssessmentResponse,
-  REASON_CODE_DESCRIPTIONS,
 } from '../src/services/allergyAssessmentContract.ts';
 
 process.env.EXPO_PUBLIC_API_URL ||= 'https://api.pharmassist.test';
 
-const { AllergyAssessmentAbortedError, AllergyAssessmentError, requestLimitedAllergyAssessment } =
-  await import('../src/services/allergyAssessment.ts');
+const {
+  ALLERGY_ASSESSMENT_ENDPOINT,
+  AllergyAssessmentAbortedError,
+  AllergyAssessmentError,
+  requestLimitedAllergyAssessment,
+} = await import('../src/services/allergyAssessment.ts');
 
 const {
   createProductVerificationController,
@@ -24,8 +28,9 @@ const {
 const {
   buildAssessmentResultViewModel,
   EMPTY_ASSESSMENT_SOURCES_NOTICE,
-  EMPTY_MATCHED_ALLERGENS_NOTICE,
   getVerificationErrorActionPlan,
+  MATCH_EMPTY_SOURCES_NOTICE,
+  PARTIAL_INCOMPLETE_BADGE_LABEL,
   shouldShowVerificationWarningBanner,
 } = await import('../src/services/productVerificationPresentation.ts');
 
@@ -38,6 +43,29 @@ function createDeferred() {
   });
   return { promise, resolve, reject };
 }
+
+const ALL_NOT_CHECKED_CODES = [
+  'EXCIPIENTS',
+  'INTERACTIONS',
+  'EQUIVALENTS',
+  'DOSE',
+  'CROSS_REACTIVITY',
+];
+
+const SAMPLE_NOTICE = {
+  code: 'INFORMATIONAL_USE_ONLY',
+  version: 'draft-1',
+  approved: false,
+  text: 'Bu sonuç yalnızca bilgilendirme amaçlıdır ve hekim ya da eczacı değerlendirmesinin yerine geçmez.',
+};
+
+const SAMPLE_KUB_SOURCE = {
+  sourceId: '31',
+  documentType: 'KÜB',
+  title: 'Sentetik KÜB Belgesi',
+  url: 'https://www.titck.gov.tr/kub/42',
+  section: '4.3',
+};
 
 function createSampleMedication(overrides = {}) {
   return {
@@ -69,25 +97,81 @@ function createSampleMedication(overrides = {}) {
   };
 }
 
-function createBoundResult(overrides = {}) {
+function createWireWarning(overrides = {}) {
+  const sourceStatus = overrides.sourceStatus ?? 'CURRENT_KUB';
+  const defaultSource = sourceStatus === 'CURRENT_KUB' ? SAMPLE_KUB_SOURCE : null;
+  const defaultMessage =
+    sourceStatus === 'CURRENT_KUB'
+      ? 'Bu ürün, profilinizde alerji olarak kayıtlı bir etken maddeyi içeriyor. Bu etken madde, ürünün güncel KÜB (Kısa Ürün Bilgisi) belgesinde yer alıyor.'
+      : 'Bu ürün, katalog kaydına göre profilinizde alerji olarak kayıtlı bir etken maddeyi içeriyor. Bu etken madde için güncel KÜB (Kısa Ürün Bilgisi) kaynağı bulunamadı; eşleşme kaynakla doğrulanmadı ve değerlendirme eksik kaldı.';
+
   return {
-    productId: '42',
-    accountId: 'user-a',
-    outcome: 'no_match_found',
-    matchedAllergens: [],
-    reasonCodes: [],
-    reasons: [],
-    uncheckedFactors: [],
-    sources: [
-      {
-        id: 'src-1',
-        title: 'TİTCK KÜB',
-        publisher: 'TİTCK',
-        url: 'https://www.titck.gov.tr/kub/42',
-        verificationStatus: 'verified',
+    riskType: 'ACTIVE_INGREDIENT_ALLERGY',
+    allergyIngredientId: '9',
+    componentIngredientId: '9',
+    ingredientName: 'Amoksisilin',
+    matchBasis: 'SAME_INGREDIENT',
+    componentVerification: 'VERIFIED',
+    allergyRetired: false,
+    source: defaultSource,
+    sourceStatus,
+    message: defaultMessage,
+    ...overrides,
+  };
+}
+
+function createWireResponse(overrides = {}) {
+  return {
+    assessmentStatus: 'COMPLETE',
+    reason: null,
+    medication: {
+      id: '42',
+      name: 'AUGMENTİN-BID 875/125 mg Film Kaplı Tablet',
+      catalogStatus: 'VERIFIED',
+    },
+    warnings: [],
+    unavailableChecks: [],
+    checkedScope: {
+      datasetVersionId: 'ds-2026-05',
+      allergyListStatus: 'PRESENT',
+      checkedAllergyIngredientIds: ['9'],
+      checkedComponents: [
+        {
+          ingredientId: '8',
+          name: 'Parasetamol',
+          verification: 'VERIFIED',
+          sourceId: '31',
+        },
+      ],
+      matchBasis: ['SAME_INGREDIENT'],
+      notChecked: ALL_NOT_CHECKED_CODES,
+    },
+    noMatch: {
+      basis: 'NO_MATCHING_INGREDIENT',
+      message:
+        'Profilinizde kayıtlı etken madde alerjileri ile bu ürünün kontrol edilen etken maddeleri arasında aynı etken madde bulunmadı.',
+    },
+    notice: SAMPLE_NOTICE,
+    ...overrides,
+  };
+}
+
+function createBoundResult(overrides = {}) {
+  const productId = overrides.productId ?? '42';
+  const accountId = overrides.accountId ?? 'user-a';
+  const parsed = parseAllergyAssessmentResponse(
+    createWireResponse({
+      medication: {
+        id: productId,
+        name: 'Sentetik İlaç',
+        catalogStatus: 'VERIFIED',
       },
-    ],
-    disclaimer: DEFAULT_ALLERGY_ASSESSMENT_DISCLAIMER,
+    }),
+    productId,
+  );
+  return {
+    ...parsed,
+    accountId,
     ...overrides,
   };
 }
@@ -310,13 +394,11 @@ test('5. switching product mid-flight aborts previous signal and discards late s
 
   const staleSeq = controller.getState().requestSeq;
 
-  // User switches to product 99 before product 42 finishes
   controller.selectProduct('99');
   assert.equal(signalA?.aborted, true);
   assert.equal(controller.getState().phase, 'pending_confirmation');
   assert.equal(controller.getState().productId, '99');
 
-  // Late response for product 42 arrives anyway
   deferredA.resolve(createBoundResult({ productId: '42', accountId: 'user-a' }));
   await confirmPromise;
 
@@ -326,7 +408,6 @@ test('5. switching product mid-flight aborts previous signal and discards late s
   assert.equal(controller.getBoundResult(ACCOUNT_A, '42'), null);
   assert.equal(controller.getBoundResult(ACCOUNT_A, '99'), null);
 
-  // Even a direct stale reducer dispatch is discarded
   const afterDirectStale = productVerificationReducer(controller.getState(), {
     type: 'ASSESSMENT_SUCCEEDED',
     requestSeq: staleSeq,
@@ -341,7 +422,6 @@ test('5. switching product mid-flight aborts previous signal and discards late s
 
 // 6. Rejecting or cancelling mid-flight aborts the request and discards late response.
 test('6. rejecting or cancelling mid-flight aborts request and discards late response', async () => {
-  // 6a. Reject mid-flight
   const deferredReject = createDeferred();
   let rejectSignal = null;
   const controller1 = createProductVerificationController({
@@ -365,7 +445,6 @@ test('6. rejecting or cancelling mid-flight aborts request and discards late res
   assert.equal(controller1.getState().phase, 'rejected');
   assert.equal(controller1.getState().result, null);
 
-  // 6b. Cancel mid-flight
   const deferredCancel = createDeferred();
   let cancelSignal = null;
   const controller2 = createProductVerificationController({
@@ -393,7 +472,6 @@ test('6. rejecting or cancelling mid-flight aborts request and discards late res
 // 7. Account change / sessionId change / logout aborts in-flight request, clears prior result,
 //    and getBoundAssessmentResult never leaks a result to another account.
 test('7. account/session change or logout aborts in-flight request, clears results, and blocks cross-account visibility', async () => {
-  // 7a. In-flight abort on account switch
   const deferredInFlight = createDeferred();
   let inFlightSignal = null;
 
@@ -419,7 +497,6 @@ test('7. account/session change or logout aborts in-flight request, clears resul
   await pending;
   assert.equal(controller.getState().result, null);
 
-  // 7b. Visible binding guard & clearing on logout / sessionId bump
   const controller2 = createProductVerificationController({
     initialAccount: ACCOUNT_A,
     requestAssessment: async (input) =>
@@ -431,13 +508,11 @@ test('7. account/session change or logout aborts in-flight request, clears resul
   const stateWithResult = controller2.getState();
   assert.equal(stateWithResult.phase, 'result');
 
-  // Matching account & product sees exact bound result fields
   const visibleResult = getBoundAssessmentResult(stateWithResult, ACCOUNT_A, '42');
   assert.equal(visibleResult?.accountId, 'user-a');
   assert.equal(visibleResult?.productId, '42');
   assert.equal(visibleResult?.outcome, 'no_match_found');
 
-  // Different account, different sessionId, null account, or different product gets null
   assert.equal(getBoundAssessmentResult(stateWithResult, ACCOUNT_B, '42'), null);
   assert.equal(
     getBoundAssessmentResult(stateWithResult, { accountId: 'user-a', sessionId: 99 }, '42'),
@@ -446,147 +521,51 @@ test('7. account/session change or logout aborts in-flight request, clears resul
   assert.equal(getBoundAssessmentResult(stateWithResult, null, '42'), null);
   assert.equal(getBoundAssessmentResult(stateWithResult, ACCOUNT_A, '99'), null);
 
-  // Logout clears state
   controller2.syncAccount(null);
   assert.equal(controller2.getState().phase, 'idle');
   assert.equal(controller2.getState().result, null);
   assert.equal(controller2.getState().accountId, null);
 });
 
-// 8. Parsing all 3 assessed outcomes, safe source URLs, backend-first uncheckedFactors,
-//    backend-preferred + client-fallback disclaimer, and rejecting NOT_ASSESSED / unknown outcomes.
-test('8. parseAllergyAssessmentResponse handles 3 assessed outcomes, sources, uncheckedFactors, disclaimer, and rejects NOT_ASSESSED/unknown', () => {
-  // 8a. MATCH_FOUND with backend disclaimer, backend uncheckedFactors, and unsafe URL stripped
-  const matchResult = parseAllergyAssessmentResponse(
-    {
+// 8. S6-08 Request verification: exact endpoint, POST, CSRF/credentials, body strictly { medicationId, confirmed: true }.
+test('8. requestLimitedAllergyAssessment sends POST to S6-08 endpoint with strict body { medicationId, confirmed: true }', async () => {
+  const originalFetch = globalThis.fetch;
+  const captured = [];
+
+  try {
+    globalThis.fetch = async (url, init) => {
+      captured.push({ url: String(url), init });
+      return createMockJsonResponse(200, createWireResponse());
+    };
+
+    const result = await requestLimitedAllergyAssessment({
       productId: '42',
-      outcome: 'MATCH_FOUND',
-      matchedAllergens: ['Amoksisilin', 'Amoksisilin'],
-      reasonCodes: [],
-      uncheckedFactors: ['Yardımcı maddeler bu sürümde kontrol edilmemiştir.'],
-      sources: [
-        {
-          id: '1',
-          title: 'Resmi KÜB',
-          publisher: 'TİTCK',
-          url: 'https://www.titck.gov.tr/kub/42',
-          verificationStatus: 'verified',
-        },
-        {
-          id: '2',
-          title: 'Güvensiz Link',
-          url: 'javascript:alert(1)',
-          verificationStatus: 'unverified',
-        },
-      ],
-      disclaimer: 'Backend tarafından sağlanan özel uyarı metni.',
-    },
-    '42',
-  );
+      accountId: 'user-a',
+      confirmed: true,
+    });
 
-  assert.equal(matchResult.outcome, 'match_found');
-  assert.deepEqual(matchResult.matchedAllergens, ['Amoksisilin']);
-  assert.deepEqual(matchResult.uncheckedFactors, [
-    'Yardımcı maddeler bu sürümde kontrol edilmemiştir.',
-  ]);
-  assert.equal(matchResult.sources[0].url, 'https://www.titck.gov.tr/kub/42');
-  assert.equal(matchResult.sources[1].url, undefined);
-  assert.equal(matchResult.disclaimer, 'Backend tarafından sağlanan özel uyarı metni.');
+    assert.equal(captured.length, 1);
+    assert.equal(
+      captured[0].url,
+      `${process.env.EXPO_PUBLIC_API_URL.replace(/\/+$/, '')}${ALLERGY_ASSESSMENT_ENDPOINT}`,
+    );
+    assert.equal(
+      ALLERGY_ASSESSMENT_ENDPOINT,
+      '/api/v1/profile/risk-assessment/active-ingredient-allergy',
+    );
+    assert.equal(captured[0].init.method, 'POST');
+    assert.equal(captured[0].init.credentials, 'include');
 
-  // 8b. NO_MATCH_FOUND with missing disclaimer -> client fallback, empty uncheckedFactors
-  const noMatchResult = parseAllergyAssessmentResponse(
-    {
-      productId: '42',
-      outcome: 'NO_MATCH_FOUND',
-      matchedAllergens: [],
-      reasonCodes: [],
-      uncheckedFactors: [],
-      sources: [],
-      disclaimer: '   ',
-    },
-    '42',
-  );
+    const parsedBody = JSON.parse(captured[0].init.body);
+    assert.deepEqual(Object.keys(parsedBody).sort(), ['confirmed', 'medicationId']);
+    assert.deepEqual(parsedBody, { medicationId: '42', confirmed: true });
 
-  assert.equal(noMatchResult.outcome, 'no_match_found');
-  assert.deepEqual(noMatchResult.uncheckedFactors, []);
-  assert.equal(noMatchResult.disclaimer, DEFAULT_ALLERGY_ASSESSMENT_DISCLAIMER);
-
-  // 8c. INCOMPLETE with empty uncheckedFactors derives strictly from reasonCodes with exact Turkish strings
-  const incompleteFromReasons = parseAllergyAssessmentResponse(
-    {
-      productId: '42',
-      outcome: 'INCOMPLETE',
-      matchedAllergens: [],
-      reasonCodes: ['PRODUCT_RECORD_NOT_VERIFIED', 'ALLERGY_LIST_NOT_RECORDED'],
-      uncheckedFactors: [],
-      sources: [],
-    },
-    '42',
-  );
-
-  assert.equal(incompleteFromReasons.outcome, 'incomplete');
-  assert.deepEqual(incompleteFromReasons.uncheckedFactors, [
-    REASON_CODE_DESCRIPTIONS.PRODUCT_RECORD_NOT_VERIFIED,
-    REASON_CODE_DESCRIPTIONS.ALLERGY_LIST_NOT_RECORDED,
-  ]);
-  assert.equal(incompleteFromReasons.reasons[0].code, 'PRODUCT_RECORD_NOT_VERIFIED');
-  assert.equal(incompleteFromReasons.reasons[1].code, 'ALLERGY_LIST_NOT_RECORDED');
-  assert.equal(incompleteFromReasons.disclaimer, DEFAULT_ALLERGY_ASSESSMENT_DISCLAIMER);
-
-  // 8d. INCOMPLETE with neither uncheckedFactors nor reasonCodes -> single honest fallback item
-  const incompleteBare = parseAllergyAssessmentResponse(
-    {
-      productId: '42',
-      outcome: 'INCOMPLETE',
-      matchedAllergens: [],
-      reasonCodes: [],
-      uncheckedFactors: [],
-      sources: [],
-    },
-    '42',
-  );
-  assert.deepEqual(incompleteBare.uncheckedFactors, [DEFAULT_INCOMPLETE_UNCHECKED_FACTOR]);
-
-  // 8e. NOT_ASSESSED is NEVER accepted as an assessed outcome
-  assert.throws(
-    () =>
-      parseAllergyAssessmentResponse(
-        {
-          productId: '42',
-          outcome: 'NOT_ASSESSED',
-          reasonCodes: ['NOT_CONFIRMED'],
-        },
-        '42',
-      ),
-    (error) =>
-      error instanceof AllergyAssessmentNotAssessedError &&
-      error.reasonCodes.includes('NOT_CONFIRMED'),
-  );
-
-  // 8f. Unknown outcome and productId mismatch are strictly rejected
-  assert.throws(
-    () =>
-      parseAllergyAssessmentResponse(
-        {
-          productId: '42',
-          outcome: 'MAYBE_SAFE',
-        },
-        '42',
-      ),
-    AllergyAssessmentContractError,
-  );
-
-  assert.throws(
-    () =>
-      parseAllergyAssessmentResponse(
-        {
-          productId: '99',
-          outcome: 'NO_MATCH_FOUND',
-        },
-        '42',
-      ),
-    AllergyAssessmentContractError,
-  );
+    assert.equal(result.productId, '42');
+    assert.equal(result.accountId, 'user-a');
+    assert.equal(result.outcome, 'no_match_found');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 // 9. Failed request transitions to error state, and retry increments requestSeq by 1 and reaches result.
@@ -598,7 +577,7 @@ test('9. failed request enters error state and retry increments requestSeq to re
       attempt += 1;
       if (attempt === 1) {
         throw new AllergyAssessmentError('Temporary outage', {
-          code: 'SERVER_ERROR',
+          code: 'SERVICE_UNAVAILABLE',
           status: 503,
           retryable: true,
           userMessage: 'Geçici servis hatası.',
@@ -649,13 +628,11 @@ test('10. happy-path product switch after result clears Product A and confirms P
     },
   });
 
-  // Product A
   controller.selectProduct('101');
   await controller.confirm();
   assert.equal(controller.getState().phase, 'result');
   assert.equal(controller.getBoundResult(ACCOUNT_A, '101')?.outcome, 'match_found');
 
-  // Switch to Product B
   controller.selectProduct('202');
   assert.equal(controller.getState().phase, 'pending_confirmation');
   assert.equal(controller.getState().productId, '202');
@@ -663,7 +640,6 @@ test('10. happy-path product switch after result clears Product A and confirms P
   assert.equal(controller.getBoundResult(ACCOUNT_A, '101'), null);
   assert.deepEqual(calledProductIds, ['101']);
 
-  // Confirm Product B
   await controller.confirm();
   assert.equal(controller.getState().phase, 'result');
   assert.equal(controller.getBoundResult(ACCOUNT_A, '202')?.outcome, 'no_match_found');
@@ -691,7 +667,6 @@ test('11. double-tap confirm while assessing is idempotent and does not fire a s
   assert.equal(controller.getState().phase, 'assessing');
   assert.equal(callCount, 1);
 
-  // Second confirm tap while still assessing must be a complete no-op
   await controller.confirm();
   assert.equal(callCount, 1);
   assert.equal(controller.getState().requestSeq, assessingSeq);
@@ -720,38 +695,32 @@ test('12. retryable: false errors reject retry/confirm and retry outside error p
     },
   });
 
-  // retry in idle -> no-op
   await controller.retry();
   assert.equal(callCount, 0);
   assert.equal(controller.getState().phase, 'idle');
 
-  // retry in pending_confirmation -> no-op
   controller.selectProduct('42');
   await controller.retry();
   assert.equal(callCount, 0);
   assert.equal(controller.getState().phase, 'pending_confirmation');
 
-  // Trigger non-retryable 401 error
   await controller.confirm();
   assert.equal(callCount, 1);
   assert.equal(controller.getState().phase, 'error');
   assert.equal(controller.getState().error?.retryable, false);
   const errorSeq = controller.getState().requestSeq;
 
-  // Both retry() and confirm() must be rejected (0 additional calls, phase stays 'error')
   await controller.retry();
   await controller.confirm();
   assert.equal(callCount, 1);
   assert.equal(controller.getState().phase, 'error');
   assert.equal(controller.getState().requestSeq, errorSeq);
 
-  // retry in rejected -> no-op
   controller.reject();
   await controller.retry();
   assert.equal(callCount, 1);
   assert.equal(controller.getState().phase, 'rejected');
 
-  // retry in result -> no-op
   let okCalls = 0;
   const okController = createProductVerificationController({
     initialAccount: ACCOUNT_A,
@@ -801,184 +770,8 @@ test('13. syncAccount(null) during assessing aborts in-flight request and discar
   assert.equal(controller.getBoundResult(ACCOUNT_A, '42'), null);
 });
 
-// 14. Contract strictness: null/array payloads, invalid expectedProductId, and unsafe URL schemes.
-test('14. parseAllergyAssessmentResponse rejects null/array payloads, invalid expectedProductId, and strips javascript/data/file source URLs', () => {
-  assert.throws(() => parseAllergyAssessmentResponse(null, '42'), AllergyAssessmentContractError);
-  assert.throws(() => parseAllergyAssessmentResponse([], '42'), AllergyAssessmentContractError);
-  assert.throws(
-    () => parseAllergyAssessmentResponse({ outcome: 'NO_MATCH_FOUND' }, null),
-    AllergyAssessmentContractError,
-  );
-  assert.throws(
-    () => parseAllergyAssessmentResponse({ outcome: 'NO_MATCH_FOUND' }, '   '),
-    AllergyAssessmentContractError,
-  );
-
-  const parsed = parseAllergyAssessmentResponse(
-    {
-      productId: '42',
-      outcome: 'NO_MATCH_FOUND',
-      sources: [
-        { id: '1', title: 'JS', url: 'javascript:alert(1)' },
-        { id: '2', title: 'Data', url: 'data:text/html,<script>alert(1)</script>' },
-        { id: '3', title: 'File', url: 'file:///etc/passwd' },
-        { id: '4', title: 'HTTPS', url: 'https://www.titck.gov.tr/kub/42' },
-      ],
-    },
-    '42',
-  );
-
-  assert.equal(parsed.sources[0].url, undefined);
-  assert.equal(parsed.sources[1].url, undefined);
-  assert.equal(parsed.sources[2].url, undefined);
-  assert.equal(parsed.sources[3].url, 'https://www.titck.gov.tr/kub/42');
-});
-
-// 15. Integration tests for requestLimitedAllergyAssessment with real apiRequest + mocked globalThis.fetch.
-test('15. requestLimitedAllergyAssessment handles pre-abort, mid-flight abort, 401/403, 503, and NOT_ASSESSED via apiRequest', async () => {
-  const originalFetch = globalThis.fetch;
-
-  try {
-    // 15a. Pre-aborted signal never invokes fetch
-    let fetchCalls = 0;
-    globalThis.fetch = async () => {
-      fetchCalls += 1;
-      return createMockJsonResponse(200, { outcome: 'NO_MATCH_FOUND' });
-    };
-
-    const preAborted = new AbortController();
-    preAborted.abort();
-
-    await assert.rejects(
-      () =>
-        requestLimitedAllergyAssessment({
-          productId: '42',
-          accountId: 'user-a',
-          confirmed: true,
-          signal: preAborted.signal,
-        }),
-      AllergyAssessmentAbortedError,
-    );
-    assert.equal(fetchCalls, 0);
-
-    // 15b. Mid-flight AbortController.abort() throws AllergyAssessmentAbortedError (never NETWORK_ERROR)
-    globalThis.fetch = (_url, init) =>
-      new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => {
-          const abortErr = new Error('The operation was aborted.');
-          abortErr.name = 'AbortError';
-          reject(abortErr);
-        });
-      });
-
-    const midController = new AbortController();
-    const midFlightPromise = requestLimitedAllergyAssessment({
-      productId: '42',
-      accountId: 'user-a',
-      confirmed: true,
-      signal: midController.signal,
-    });
-    midController.abort();
-
-    await assert.rejects(() => midFlightPromise, AllergyAssessmentAbortedError);
-
-    // 15c. HTTP 401 -> UNAUTHORIZED, retryable: false
-    globalThis.fetch = async () => createMockJsonResponse(401, { code: 'UNAUTHORIZED' });
-    await assert.rejects(
-      () =>
-        requestLimitedAllergyAssessment({
-          productId: '42',
-          accountId: 'user-a',
-          confirmed: true,
-        }),
-      (error) =>
-        error instanceof AllergyAssessmentError &&
-        error.code === 'UNAUTHORIZED' &&
-        error.retryable === false,
-    );
-
-    // 15d. HTTP 403 -> FORBIDDEN, retryable: false
-    globalThis.fetch = async () => createMockJsonResponse(403, { code: 'FORBIDDEN' });
-    await assert.rejects(
-      () =>
-        requestLimitedAllergyAssessment({
-          productId: '42',
-          accountId: 'user-a',
-          confirmed: true,
-        }),
-      (error) =>
-        error instanceof AllergyAssessmentError &&
-        error.code === 'FORBIDDEN' &&
-        error.retryable === false,
-    );
-
-    // 15e. HTTP 503 -> SERVER_ERROR, retryable: true
-    globalThis.fetch = async () => createMockJsonResponse(503, { message: 'Service Unavailable' });
-    await assert.rejects(
-      () =>
-        requestLimitedAllergyAssessment({
-          productId: '42',
-          accountId: 'user-a',
-          confirmed: true,
-        }),
-      (error) =>
-        error instanceof AllergyAssessmentError &&
-        error.code === 'SERVER_ERROR' &&
-        error.retryable === true,
-    );
-
-    // 15f. HTTP 200 + wire NOT_ASSESSED -> NOT_ASSESSED, retryable: false
-    globalThis.fetch = async () =>
-      createMockJsonResponse(200, {
-        productId: '42',
-        outcome: 'NOT_ASSESSED',
-        reasonCodes: ['NOT_CONFIRMED'],
-      });
-    await assert.rejects(
-      () =>
-        requestLimitedAllergyAssessment({
-          productId: '42',
-          accountId: 'user-a',
-          confirmed: true,
-        }),
-      (error) =>
-        error instanceof AllergyAssessmentError &&
-        error.code === 'NOT_ASSESSED' &&
-        error.retryable === false &&
-        error.reasonCodes?.includes('NOT_CONFIRMED'),
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-// 16. requestLimitedAllergyAssessment HTTP 404 -> AllergyAssessmentError(code: 'NOT_FOUND', retryable: false).
-test('16. requestLimitedAllergyAssessment maps HTTP 404 to non-retryable NOT_FOUND error', async () => {
-  const originalFetch = globalThis.fetch;
-
-  try {
-    globalThis.fetch = async () => createMockJsonResponse(404, { code: 'NOT_FOUND' });
-
-    await assert.rejects(
-      () =>
-        requestLimitedAllergyAssessment({
-          productId: '42',
-          accountId: 'user-a',
-          confirmed: true,
-        }),
-      (error) =>
-        error instanceof AllergyAssessmentError &&
-        error.code === 'NOT_FOUND' &&
-        error.retryable === false,
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-// 17. Re-selecting the same product while assessing aborts the in-flight request,
-//     discards the late response, and returns to pending_confirmation.
-test('17. selectProduct with the same productId during assessing aborts in-flight request and returns to pending_confirmation', async () => {
+// 14. Re-selecting the same product while assessing aborts in-flight request and returns to pending_confirmation.
+test('14. selectProduct with the same productId during assessing aborts in-flight request and returns to pending_confirmation', async () => {
   const deferred = createDeferred();
   let signal = null;
 
@@ -1010,128 +803,769 @@ test('17. selectProduct with the same productId during assessing aborts in-fligh
   assert.equal(controller.getBoundResult(ACCOUNT_A, '42'), null);
 });
 
-// 18. Presentation helpers: TR locale deduplication, overallVerificationStatus warning banner,
-//     and empty match/sources notices.
-test('18. productVerificationPresentation handles Turkish case-insensitive deduplication, unverified banner, and empty notices', () => {
-  // 18a. Turkish locale case-insensitive deduplication between uncheckedFactors and reasons
-  const viewModelDedup = buildAssessmentResultViewModel(
-    createBoundResult({
-      outcome: 'incomplete',
-      uncheckedFactors: ['İlaç kaydı doğrulanmamıştır.'],
-      reasons: [
-        { code: 'PRODUCT_RECORD_NOT_VERIFIED', message: 'ilaç kaydı doğrulanmamıştır.' },
-        { code: 'ALLERGY_LIST_NOT_RECORDED', message: 'Alerji listesi kayıtlı değil.' },
+// 15. S6-08 COMPLETE + warnings (CURRENT_KUB): deduplicates shared sourceId, complete match_found, not partially incomplete.
+test('15. COMPLETE + warnings deduplicates shared sourceId and renders complete match_found with mandatory scope & disclaimer', () => {
+  const sharedSource = {
+    sourceId: '31',
+    documentType: 'KÜB',
+    title: 'AUGMENTİN Güncel KÜB',
+    url: 'https://www.titck.gov.tr/kub/42',
+    section: '4.3',
+  };
+
+  const parsed = parseAllergyAssessmentResponse(
+    createWireResponse({
+      assessmentStatus: 'COMPLETE',
+      warnings: [
+        createWireWarning({
+          allergyIngredientId: '9',
+          componentIngredientId: '9',
+          ingredientName: 'Amoksisilin',
+          source: sharedSource,
+        }),
+        createWireWarning({
+          allergyIngredientId: '10',
+          componentIngredientId: '10',
+          ingredientName: 'Klavulanik Asit',
+          source: sharedSource,
+        }),
       ],
+      unavailableChecks: [],
+      noMatch: null,
     }),
+    '42',
   );
 
-  assert.deepEqual(viewModelDedup.uncheckedFactors, ['İlaç kaydı doğrulanmamıştır.']);
-  assert.deepEqual(viewModelDedup.additionalReasons, ['Alerji listesi kayıtlı değil.']);
+  assert.equal(parsed.outcome, 'match_found');
+  assert.equal(parsed.assessmentStatus, 'complete');
+  assert.equal(parsed.sources.length, 1);
+  assert.equal(parsed.sources[0].id, '31');
+  assert.deepEqual(parsed.matchedAllergens, ['Amoksisilin', 'Klavulanik Asit']);
+  assert.equal(parsed.disclaimer, SAMPLE_NOTICE.text);
+  assert.equal(parsed.notCheckedScope.length, 5);
 
-  const viewModelAllOverlapping = buildAssessmentResultViewModel(
-    createBoundResult({
-      outcome: 'incomplete',
-      uncheckedFactors: ['İlaç Kaydı Eksik'],
-      reasons: [{ code: 'R1', message: 'ilaç kaydı eksik' }],
+  const viewModel = buildAssessmentResultViewModel({ ...parsed, accountId: 'user-a' });
+  assert.equal(viewModel.outcomeMeta.tone, 'danger');
+  assert.equal(viewModel.isPartiallyIncomplete, false);
+  assert.equal(viewModel.partialIncompleteBadgeLabel, null);
+  assert.equal(viewModel.notCheckedScopeItems.length, 5);
+  assert.equal(viewModel.disclaimer, SAMPLE_NOTICE.text);
+  assert.equal(viewModel.hasSources, true);
+  assert.equal(viewModel.emptySourcesNotice, null);
+});
+
+// 16. S6-08 INCOMPLETE + warnings (CURRENT_KUB_NOT_FOUND + COMPONENT_SOURCE_MISSING):
+//     preserves match_found clinical priority and marks partially incomplete.
+test('16. INCOMPLETE + warnings preserves match_found, sets isPartiallyIncomplete, and lists unavailableCheckMessages', () => {
+  const parsed = parseAllergyAssessmentResponse(
+    createWireResponse({
+      assessmentStatus: 'INCOMPLETE',
+      warnings: [
+        createWireWarning({
+          allergyIngredientId: '9',
+          componentIngredientId: '9',
+          ingredientName: 'Amoksisilin',
+          source: null,
+          sourceStatus: 'CURRENT_KUB_NOT_FOUND',
+        }),
+      ],
+      unavailableChecks: [
+        {
+          code: 'COMPONENT_SOURCE_MISSING',
+          ingredientIds: ['9'],
+          pairs: [],
+        },
+      ],
+      noMatch: null,
     }),
+    '42',
   );
-  assert.deepEqual(viewModelAllOverlapping.additionalReasons, []);
 
-  // 18b. hasGaps: false but overallVerificationStatus: 'unverified' still shows warning banner
+  assert.equal(parsed.outcome, 'match_found');
+  assert.equal(parsed.assessmentStatus, 'incomplete');
+  assert.equal(parsed.sources.length, 0);
+  assert.deepEqual(parsed.reasonCodes, ['COMPONENT_SOURCE_MISSING']);
+
+  const viewModel = buildAssessmentResultViewModel({ ...parsed, accountId: 'user-a' });
+  assert.equal(viewModel.outcomeMeta.tone, 'danger');
+  assert.equal(viewModel.isPartiallyIncomplete, true);
+  assert.equal(viewModel.partialIncompleteBadgeLabel, PARTIAL_INCOMPLETE_BADGE_LABEL);
+  assert.equal(viewModel.partialIncompleteBadgeLabel, 'Değerlendirme Kısmen Eksik');
+  assert.deepEqual(viewModel.unavailableCheckMessages, [
+    CHECK_CODE_DESCRIPTIONS.COMPONENT_SOURCE_MISSING,
+  ]);
+  assert.equal(viewModel.warnings[0].isSourceMissing, true);
+  assert.equal(viewModel.emptySourcesNotice, MATCH_EMPTY_SOURCES_NOTICE);
+  assert.equal(viewModel.notCheckedScopeItems.length, 5);
+  assert.equal(viewModel.disclaimer, SAMPLE_NOTICE.text);
+});
+
+// 17. S6-08 INCOMPLETE + warnings: [] + unavailableChecks: outcome incomplete without false reassurance.
+test('17. INCOMPLETE without warnings produces incomplete outcome with honest non-reassuring copy and mandatory scope/disclaimer', () => {
+  const parsed = parseAllergyAssessmentResponse(
+    createWireResponse({
+      assessmentStatus: 'INCOMPLETE',
+      warnings: [],
+      unavailableChecks: [
+        { code: 'PRODUCT_RECORD_NOT_VERIFIED', ingredientIds: [], pairs: [] },
+        { code: 'ALLERGY_LIST_NOT_RECORDED', ingredientIds: [], pairs: [] },
+      ],
+      noMatch: null,
+    }),
+    '42',
+  );
+
+  assert.equal(parsed.outcome, 'incomplete');
+  assert.equal(parsed.assessmentStatus, 'incomplete');
+  assert.equal(parsed.disclaimer, SAMPLE_NOTICE.text);
+
+  const viewModel = buildAssessmentResultViewModel({ ...parsed, accountId: 'user-a' });
+  assert.equal(viewModel.outcomeMeta.tone, 'warning');
+  assert.equal(viewModel.isPartiallyIncomplete, false);
+  assert.ok(
+    !viewModel.outcomeMeta.description.toLocaleLowerCase('tr-TR').includes('eşleşme bulunamadı'),
+  );
+  assert.ok(!viewModel.outcomeMeta.description.toLocaleLowerCase('tr-TR').includes('güvenlidir'));
+  assert.ok(viewModel.outcomeMeta.description.includes('güvenlik güvencesi vermez'));
+  assert.deepEqual(viewModel.unavailableCheckMessages, [
+    CHECK_CODE_DESCRIPTIONS.PRODUCT_RECORD_NOT_VERIFIED,
+    CHECK_CODE_DESCRIPTIONS.ALLERGY_LIST_NOT_RECORDED,
+  ]);
+  assert.equal(viewModel.notCheckedScopeItems.length, 5);
+  assert.equal(viewModel.disclaimer, SAMPLE_NOTICE.text);
+  assert.equal(viewModel.emptySourcesNotice, EMPTY_ASSESSMENT_SOURCES_NOTICE);
+});
+
+// 18. S6-08 COMPLETE + noMatch (NO_MATCHING_INGREDIENT & NONE_REPORTED): info tone, exact badges, backend message preserved.
+test('18. COMPLETE + noMatch handles NO_MATCHING_INGREDIENT and NONE_REPORTED with info tone and exact backend message', () => {
+  const noMatchMessage =
+    'Profilinizde kayıtlı etken madde alerjileri ile bu ürünün kontrol edilen etken maddeleri arasında aynı etken madde bulunmadı.';
+  const noMatchParsed = parseAllergyAssessmentResponse(
+    createWireResponse({
+      assessmentStatus: 'COMPLETE',
+      warnings: [],
+      unavailableChecks: [],
+      noMatch: { basis: 'NO_MATCHING_INGREDIENT', message: noMatchMessage },
+    }),
+    '42',
+  );
+
+  assert.equal(noMatchParsed.outcome, 'no_match_found');
+  assert.equal(noMatchParsed.assessmentStatus, 'complete');
+  const noMatchVm = buildAssessmentResultViewModel({ ...noMatchParsed, accountId: 'user-a' });
+  assert.equal(noMatchVm.outcomeMeta.tone, 'info');
+  assert.equal(noMatchVm.outcomeMeta.badgeLabel, 'Etken Madde Eşleşmesi Yok');
+  assert.equal(noMatchVm.outcomeMeta.description, noMatchMessage);
+  assert.equal(noMatchVm.notCheckedScopeItems.length, 5);
+  assert.equal(noMatchVm.disclaimer, SAMPLE_NOTICE.text);
+
+  const noneReportedMessage =
+    'Profilinizde etken madde alerjisi bildirilmediği için bu ürün için etken madde alerjisi uyarısı oluşmadı.';
+  const noneReportedParsed = parseAllergyAssessmentResponse(
+    createWireResponse({
+      assessmentStatus: 'COMPLETE',
+      warnings: [],
+      unavailableChecks: [],
+      checkedScope: {
+        datasetVersionId: 'ds-2026-05',
+        allergyListStatus: 'NONE_REPORTED',
+        checkedAllergyIngredientIds: [],
+        checkedComponents: [
+          { ingredientId: '8', name: 'Parasetamol', verification: 'VERIFIED', sourceId: '31' },
+        ],
+        matchBasis: ['SAME_INGREDIENT'],
+        notChecked: ALL_NOT_CHECKED_CODES,
+      },
+      noMatch: { basis: 'NONE_REPORTED', message: noneReportedMessage },
+    }),
+    '42',
+  );
+
+  assert.equal(noneReportedParsed.outcome, 'no_match_found');
+  const noneReportedVm = buildAssessmentResultViewModel({
+    ...noneReportedParsed,
+    accountId: 'user-a',
+  });
+  assert.equal(noneReportedVm.outcomeMeta.tone, 'info');
+  assert.equal(noneReportedVm.outcomeMeta.badgeLabel, 'Bildirilmiş Alerji Yok');
+  assert.equal(noneReportedVm.outcomeMeta.description, noneReportedMessage);
+  assert.equal(noneReportedVm.notCheckedScopeItems.length, 5);
+  assert.equal(noneReportedVm.disclaimer, SAMPLE_NOTICE.text);
+
+  // Also verify summary warning banner triggers when hasGaps is false but overallVerificationStatus is unverified
   const unverifiedOverallSummary = buildProductVerificationSummary(
     createSampleMedication({ verificationStatus: 'unverified' }),
   );
   assert.equal(unverifiedOverallSummary.hasGaps, false);
-  assert.equal(unverifiedOverallSummary.overallVerificationStatus, 'unverified');
   assert.equal(shouldShowVerificationWarningBanner(unverifiedOverallSummary), true);
-
-  // 18c. match_found with empty matchedAllergens and empty sources populates both notices
-  const emptyMatchViewModel = buildAssessmentResultViewModel(
-    createBoundResult({
-      outcome: 'match_found',
-      matchedAllergens: [],
-      sources: [],
-    }),
-  );
-  assert.equal(emptyMatchViewModel.emptyMatchNotice, EMPTY_MATCHED_ALLERGENS_NOTICE);
-  assert.equal(emptyMatchViewModel.emptySourcesNotice, EMPTY_ASSESSMENT_SOURCES_NOTICE);
-  assert.equal(emptyMatchViewModel.hasSources, false);
 });
 
-// 19. getVerificationErrorActionPlan maps error codes and retryable states to exact recovery plans.
-test('19. getVerificationErrorActionPlan returns exact recovery plans for auth, not-found, not-assessed, and retryable errors', () => {
-  assert.deepEqual(
-    getVerificationErrorActionPlan({
-      code: 'UNAUTHORIZED',
-      retryable: false,
-      message: 'Oturum hatası.',
+// 19. Warning priority sorting, nullable ingredient/source fallbacks, and unsafe source URL stripping.
+test('19. warnings sort active before retired and CURRENT_KUB first, resolve nullable names/titles, and strip unsafe URLs', () => {
+  const parsed = parseAllergyAssessmentResponse(
+    createWireResponse({
+      assessmentStatus: 'INCOMPLETE',
+      checkedScope: {
+        datasetVersionId: 'ds-2026-05',
+        allergyListStatus: 'PRESENT',
+        checkedAllergyIngredientIds: ['11', '12', '13'],
+        checkedComponents: [
+          {
+            ingredientId: '11',
+            name: 'Çözümlenen Madde',
+            verification: 'VERIFIED',
+            sourceId: '50',
+          },
+          {
+            ingredientId: '12',
+            name: 'Aktif Kaynaksız',
+            verification: 'UNVERIFIED',
+            sourceId: null,
+          },
+          { ingredientId: '13', name: 'Pasif Alerji', verification: 'VERIFIED', sourceId: '51' },
+        ],
+        matchBasis: ['SAME_INGREDIENT'],
+        notChecked: ALL_NOT_CHECKED_CODES,
+      },
+      warnings: [
+        // 1st in input: retired + CURRENT_KUB (should sort last)
+        createWireWarning({
+          allergyIngredientId: '13',
+          componentIngredientId: '13',
+          ingredientName: 'Pasif Alerji',
+          allergyRetired: true,
+          sourceStatus: 'CURRENT_KUB',
+          source: {
+            sourceId: '51',
+            documentType: null,
+            title: null,
+            url: 'data:text/html,<script>alert(1)</script>',
+            section: null,
+          },
+        }),
+        // 2nd in input: active + CURRENT_KUB_NOT_FOUND (should sort 2nd)
+        createWireWarning({
+          allergyIngredientId: '12',
+          componentIngredientId: '12',
+          ingredientName: 'Aktif Kaynaksız',
+          allergyRetired: false,
+          componentVerification: 'UNVERIFIED',
+          sourceStatus: 'CURRENT_KUB_NOT_FOUND',
+          source: null,
+        }),
+        // 3rd in input: active + CURRENT_KUB + ingredientName: null + unsafe javascript: URL (should sort 1st)
+        createWireWarning({
+          allergyIngredientId: '11',
+          componentIngredientId: '11',
+          ingredientName: null,
+          allergyRetired: false,
+          sourceStatus: 'CURRENT_KUB',
+          source: {
+            sourceId: '50',
+            documentType: 'KÜB',
+            title: null,
+            url: 'javascript:alert(1)',
+            section: '4.3',
+          },
+        }),
+      ],
+      unavailableChecks: [{ code: 'COMPONENT_SOURCE_MISSING', ingredientIds: ['12'], pairs: [] }],
+      noMatch: null,
     }),
-    {
-      primaryAction: 'reauthenticate',
-      canRetry: false,
-      canReauthenticate: true,
-      canReturnToConfirmation: false,
-      canSelectAlternative: true,
-    },
+    '42',
   );
 
+  // Order: active+CURRENT_KUB (11) -> active+CURRENT_KUB_NOT_FOUND (12) -> retired+CURRENT_KUB (13)
   assert.deepEqual(
-    getVerificationErrorActionPlan({
-      code: 'FORBIDDEN',
-      retryable: false,
-      message: 'Yetki hatası.',
+    parsed.warnings.map((w) => w.componentIngredientId),
+    ['11', '12', '13'],
+  );
+  // Nullable ingredientName resolved from checkedComponents
+  assert.equal(parsed.warnings[0].ingredientName, 'Çözümlenen Madde');
+  // Nullable source.title falls back to documentType ('KÜB') or 'Güncel KÜB Belgesi'
+  assert.equal(parsed.warnings[0].source?.title, 'KÜB');
+  assert.equal(parsed.warnings[2].source?.title, 'Güncel KÜB Belgesi');
+  // Unsafe javascript: and data: URLs stripped
+  assert.equal(parsed.warnings[0].source?.url, undefined);
+  assert.equal(parsed.warnings[2].source?.url, undefined);
+
+  // file: URL also stripped
+  const fileUrlParsed = parseAllergyAssessmentResponse(
+    createWireResponse({
+      assessmentStatus: 'COMPLETE',
+      warnings: [
+        createWireWarning({
+          source: {
+            sourceId: '60',
+            documentType: 'KÜB',
+            title: 'Yerel Dosya',
+            url: 'file:///etc/passwd',
+            section: null,
+          },
+        }),
+      ],
+      noMatch: null,
     }),
-    {
-      primaryAction: 'reauthenticate',
-      canRetry: false,
-      canReauthenticate: true,
-      canReturnToConfirmation: false,
-      canSelectAlternative: true,
-    },
+    '42',
+  );
+  assert.equal(fileUrlParsed.sources[0].url, undefined);
+});
+
+// 20. Fail-closed contract validation: unknown enums, contradictions, medication.id mismatch, null/array payloads.
+test('20. parseAllergyAssessmentResponse rejects unknown enums, contradictory payloads, medication.id mismatch, and malformed roots', () => {
+  // Root & expectedProductId checks
+  assert.throws(() => parseAllergyAssessmentResponse(null, '42'), AllergyAssessmentContractError);
+  assert.throws(() => parseAllergyAssessmentResponse([], '42'), AllergyAssessmentContractError);
+  assert.throws(
+    () => parseAllergyAssessmentResponse(createWireResponse(), null),
+    AllergyAssessmentContractError,
+  );
+  assert.throws(
+    () => parseAllergyAssessmentResponse(createWireResponse(), '   '),
+    AllergyAssessmentContractError,
   );
 
-  assert.deepEqual(
-    getVerificationErrorActionPlan({
-      code: 'NOT_FOUND',
-      retryable: false,
-      message: 'Kayıt bulunamadı.',
-    }),
-    {
-      primaryAction: 'select_alternative',
-      canRetry: false,
-      canReauthenticate: false,
-      canReturnToConfirmation: false,
-      canSelectAlternative: true,
-    },
+  // Unknown assessmentStatus
+  assert.throws(
+    () =>
+      parseAllergyAssessmentResponse(createWireResponse({ assessmentStatus: 'PROCESSING' }), '42'),
+    AllergyAssessmentContractError,
   );
 
-  assert.deepEqual(
-    getVerificationErrorActionPlan({
-      code: 'NOT_ASSESSED',
-      retryable: false,
-      message: 'Onay gerekli.',
-    }),
-    {
-      primaryAction: 'return_to_confirmation',
-      canRetry: false,
-      canReauthenticate: false,
-      canReturnToConfirmation: true,
-      canSelectAlternative: true,
-    },
+  // Unknown CheckCode
+  assert.throws(
+    () =>
+      parseAllergyAssessmentResponse(
+        createWireResponse({
+          assessmentStatus: 'INCOMPLETE',
+          noMatch: null,
+          unavailableChecks: [{ code: 'NEW_CODE', ingredientIds: [], pairs: [] }],
+        }),
+        '42',
+      ),
+    AllergyAssessmentContractError,
   );
 
-  assert.deepEqual(
-    getVerificationErrorActionPlan({
-      code: 'SERVER_ERROR',
-      retryable: true,
-      message: 'Geçici hata.',
-    }),
-    {
-      primaryAction: 'retry',
-      canRetry: true,
-      canReauthenticate: false,
-      canReturnToConfirmation: false,
-      canSelectAlternative: true,
-    },
+  // Unknown notChecked scope code
+  assert.throws(
+    () =>
+      parseAllergyAssessmentResponse(
+        createWireResponse({
+          checkedScope: {
+            ...createWireResponse().checkedScope,
+            notChecked: ['EXCIPIENTS', 'UNKNOWN_SCOPE'],
+          },
+        }),
+        '42',
+      ),
+    AllergyAssessmentContractError,
   );
+
+  // COMPLETE + non-empty unavailableChecks
+  assert.throws(
+    () =>
+      parseAllergyAssessmentResponse(
+        createWireResponse({
+          assessmentStatus: 'COMPLETE',
+          unavailableChecks: [
+            { code: 'PRODUCT_RECORD_NOT_VERIFIED', ingredientIds: [], pairs: [] },
+          ],
+        }),
+        '42',
+      ),
+    AllergyAssessmentContractError,
+  );
+
+  // COMPLETE + warnings: [] + noMatch: null
+  assert.throws(
+    () =>
+      parseAllergyAssessmentResponse(
+        createWireResponse({
+          assessmentStatus: 'COMPLETE',
+          warnings: [],
+          unavailableChecks: [],
+          noMatch: null,
+        }),
+        '42',
+      ),
+    AllergyAssessmentContractError,
+  );
+
+  // INCOMPLETE + unavailableChecks: []
+  assert.throws(
+    () =>
+      parseAllergyAssessmentResponse(
+        createWireResponse({
+          assessmentStatus: 'INCOMPLETE',
+          warnings: [],
+          unavailableChecks: [],
+          noMatch: null,
+        }),
+        '42',
+      ),
+    AllergyAssessmentContractError,
+  );
+
+  // CURRENT_KUB + source: null
+  assert.throws(
+    () =>
+      parseAllergyAssessmentResponse(
+        createWireResponse({
+          assessmentStatus: 'COMPLETE',
+          warnings: [createWireWarning({ sourceStatus: 'CURRENT_KUB', source: null })],
+          noMatch: null,
+        }),
+        '42',
+      ),
+    AllergyAssessmentContractError,
+  );
+
+  // CURRENT_KUB_NOT_FOUND + non-null source
+  assert.throws(
+    () =>
+      parseAllergyAssessmentResponse(
+        createWireResponse({
+          assessmentStatus: 'INCOMPLETE',
+          warnings: [
+            createWireWarning({
+              sourceStatus: 'CURRENT_KUB_NOT_FOUND',
+              source: SAMPLE_KUB_SOURCE,
+            }),
+          ],
+          unavailableChecks: [
+            { code: 'COMPONENT_SOURCE_MISSING', ingredientIds: ['9'], pairs: [] },
+          ],
+          noMatch: null,
+        }),
+        '42',
+      ),
+    AllergyAssessmentContractError,
+  );
+
+  // medication.id !== expectedProductId
+  assert.throws(
+    () =>
+      parseAllergyAssessmentResponse(
+        createWireResponse({
+          medication: { id: '99', name: 'Başka İlaç', catalogStatus: 'VERIFIED' },
+        }),
+        '42',
+      ),
+    AllergyAssessmentContractError,
+  );
+
+  // Direct parseAllergyAssessmentResponse throws AllergyAssessmentNotAssessedError for NOT_ASSESSED
+  assert.throws(
+    () =>
+      parseAllergyAssessmentResponse(
+        {
+          assessmentStatus: 'NOT_ASSESSED',
+          reason: 'NOT_CONFIRMED',
+          medication: null,
+          warnings: [],
+          unavailableChecks: [],
+          checkedScope: null,
+          noMatch: null,
+          notice: SAMPLE_NOTICE,
+        },
+        '42',
+      ),
+    (error) =>
+      error instanceof AllergyAssessmentNotAssessedError &&
+      error.reason === 'NOT_CONFIRMED' &&
+      error.notice.code === 'INFORMATIONAL_USE_ONLY',
+  );
+});
+
+// 21. Integration tests for requestLimitedAllergyAssessment + getVerificationErrorActionPlan:
+//     abort, NOT_ASSESSED, 503 unavailable reasons, 403 TCKN_REQUIRED, 413/415, 401/403/404.
+test('21. requestLimitedAllergyAssessment maps abort, NOT_ASSESSED, 503, 403 TCKN_REQUIRED, 413/415, and 401/403/404 accurately with recovery plans', async () => {
+  const originalFetch = globalThis.fetch;
+
+  try {
+    // 21a. Pre-aborted signal never invokes fetch
+    let fetchCalls = 0;
+    globalThis.fetch = async () => {
+      fetchCalls += 1;
+      return createMockJsonResponse(200, createWireResponse());
+    };
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await assert.rejects(
+      () =>
+        requestLimitedAllergyAssessment({
+          productId: '42',
+          accountId: 'user-a',
+          confirmed: true,
+          signal: preAborted.signal,
+        }),
+      AllergyAssessmentAbortedError,
+    );
+    assert.equal(fetchCalls, 0);
+
+    // 21b. Mid-flight abort throws AllergyAssessmentAbortedError (never NETWORK_ERROR)
+    globalThis.fetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const abortErr = new Error('The operation was aborted.');
+          abortErr.name = 'AbortError';
+          reject(abortErr);
+        });
+      });
+
+    const midController = new AbortController();
+    const midFlightPromise = requestLimitedAllergyAssessment({
+      productId: '42',
+      accountId: 'user-a',
+      confirmed: true,
+      signal: midController.signal,
+    });
+    midController.abort();
+    await assert.rejects(() => midFlightPromise, AllergyAssessmentAbortedError);
+
+    // 21c. 200 NOT_ASSESSED (NOT_CONFIRMED) -> NOT_ASSESSED -> return_to_confirmation
+    globalThis.fetch = async () =>
+      createMockJsonResponse(200, {
+        assessmentStatus: 'NOT_ASSESSED',
+        reason: 'NOT_CONFIRMED',
+        medication: null,
+        warnings: [],
+        unavailableChecks: [],
+        checkedScope: null,
+        noMatch: null,
+        notice: SAMPLE_NOTICE,
+      });
+    await assert.rejects(
+      () =>
+        requestLimitedAllergyAssessment({
+          productId: '42',
+          accountId: 'user-a',
+          confirmed: true,
+        }),
+      (error) => {
+        assert.ok(error instanceof AllergyAssessmentError);
+        assert.equal(error.code, 'NOT_ASSESSED');
+        assert.equal(error.retryable, false);
+        assert.deepEqual(error.reasonCodes, ['NOT_CONFIRMED']);
+        assert.deepEqual(
+          getVerificationErrorActionPlan({
+            code: error.code,
+            retryable: error.retryable,
+            message: error.userMessage,
+          }),
+          {
+            primaryAction: 'return_to_confirmation',
+            canRetry: false,
+            canReauthenticate: false,
+            canGoToHealthProfile: false,
+            canReturnToConfirmation: true,
+            canSelectAlternative: true,
+          },
+        );
+        return true;
+      },
+    );
+
+    // 21d. 200 NOT_ASSESSED (PRODUCT_NOT_AVAILABLE) -> NOT_FOUND -> select_alternative
+    globalThis.fetch = async () =>
+      createMockJsonResponse(200, {
+        assessmentStatus: 'NOT_ASSESSED',
+        reason: 'PRODUCT_NOT_AVAILABLE',
+        medication: null,
+        warnings: [],
+        unavailableChecks: [],
+        checkedScope: null,
+        noMatch: null,
+        notice: SAMPLE_NOTICE,
+      });
+    await assert.rejects(
+      () =>
+        requestLimitedAllergyAssessment({
+          productId: '42',
+          accountId: 'user-a',
+          confirmed: true,
+        }),
+      (error) => {
+        assert.ok(error instanceof AllergyAssessmentError);
+        assert.equal(error.code, 'NOT_FOUND');
+        assert.equal(error.retryable, false);
+        assert.equal(error.userMessage, NOT_ASSESSED_REASON_DESCRIPTIONS.PRODUCT_NOT_AVAILABLE);
+        assert.deepEqual(
+          getVerificationErrorActionPlan({
+            code: error.code,
+            retryable: error.retryable,
+            message: error.userMessage,
+          }),
+          {
+            primaryAction: 'select_alternative',
+            canRetry: false,
+            canReauthenticate: false,
+            canGoToHealthProfile: false,
+            canReturnToConfirmation: false,
+            canSelectAlternative: true,
+          },
+        );
+        return true;
+      },
+    );
+
+    // 21e. 503 CATALOG_UNAVAILABLE, PROFILE_UNAVAILABLE, AUTH_UNAVAILABLE -> SERVICE_UNAVAILABLE (retryable: true -> retry)
+    for (const scenario of [
+      {
+        body: {
+          assessmentStatus: 'NOT_ASSESSED',
+          reason: 'CATALOG_UNAVAILABLE',
+          medication: null,
+          warnings: [],
+          unavailableChecks: [],
+          checkedScope: null,
+          noMatch: null,
+          notice: SAMPLE_NOTICE,
+        },
+        expectedReason: 'CATALOG_UNAVAILABLE',
+      },
+      {
+        body: {
+          assessmentStatus: 'NOT_ASSESSED',
+          reason: 'PROFILE_UNAVAILABLE',
+          medication: null,
+          warnings: [],
+          unavailableChecks: [],
+          checkedScope: null,
+          noMatch: null,
+          notice: SAMPLE_NOTICE,
+        },
+        expectedReason: 'PROFILE_UNAVAILABLE',
+      },
+      {
+        body: { code: 'AUTH_UNAVAILABLE', message: 'Auth store unavailable' },
+        expectedReason: 'AUTH_UNAVAILABLE',
+      },
+    ]) {
+      globalThis.fetch = async () => createMockJsonResponse(503, scenario.body);
+      await assert.rejects(
+        () =>
+          requestLimitedAllergyAssessment({
+            productId: '42',
+            accountId: 'user-a',
+            confirmed: true,
+          }),
+        (error) => {
+          assert.ok(error instanceof AllergyAssessmentError);
+          assert.equal(error.code, 'SERVICE_UNAVAILABLE');
+          assert.equal(error.retryable, true);
+          assert.deepEqual(error.reasonCodes, [scenario.expectedReason]);
+          assert.equal(
+            getVerificationErrorActionPlan({
+              code: error.code,
+              retryable: error.retryable,
+              message: error.userMessage,
+            }).primaryAction,
+            'retry',
+          );
+          return true;
+        },
+      );
+    }
+
+    // 21f. 403 TCKN_REQUIRED -> TCKN_REQUIRED (go_to_health_profile, canGoToHealthProfile: true, canReauthenticate: true, canSelectAlternative: false)
+    globalThis.fetch = async () =>
+      createMockJsonResponse(403, { code: 'TCKN_REQUIRED', message: 'TCKN required' });
+    await assert.rejects(
+      () =>
+        requestLimitedAllergyAssessment({
+          productId: '42',
+          accountId: 'user-a',
+          confirmed: true,
+        }),
+      (error) => {
+        assert.ok(error instanceof AllergyAssessmentError);
+        assert.equal(error.code, 'TCKN_REQUIRED');
+        assert.equal(error.retryable, false);
+        assert.deepEqual(
+          getVerificationErrorActionPlan({
+            code: error.code,
+            retryable: error.retryable,
+            message: error.userMessage,
+          }),
+          {
+            primaryAction: 'go_to_health_profile',
+            canRetry: false,
+            canReauthenticate: true,
+            canGoToHealthProfile: true,
+            canReturnToConfirmation: false,
+            canSelectAlternative: false,
+          },
+        );
+        return true;
+      },
+    );
+
+    // 21g. 413 and 415 -> INVALID_REQUEST (retryable: false)
+    for (const status of [413, 415]) {
+      globalThis.fetch = async () =>
+        createMockJsonResponse(status, {
+          code: status === 413 ? 'PAYLOAD_TOO_LARGE' : 'UNSUPPORTED_MEDIA_TYPE',
+        });
+      await assert.rejects(
+        () =>
+          requestLimitedAllergyAssessment({
+            productId: '42',
+            accountId: 'user-a',
+            confirmed: true,
+          }),
+        (error) =>
+          error instanceof AllergyAssessmentError &&
+          error.code === 'INVALID_REQUEST' &&
+          error.status === status &&
+          error.retryable === false,
+      );
+    }
+
+    // 21h. 401 UNAUTHENTICATED and 403 FORBIDDEN -> reauthenticate (retryable: false)
+    for (const [status, code, expectedCode] of [
+      [401, 'UNAUTHENTICATED', 'UNAUTHORIZED'],
+      [403, 'FORBIDDEN', 'FORBIDDEN'],
+    ]) {
+      globalThis.fetch = async () => createMockJsonResponse(status, { code });
+      await assert.rejects(
+        () =>
+          requestLimitedAllergyAssessment({
+            productId: '42',
+            accountId: 'user-a',
+            confirmed: true,
+          }),
+        (error) =>
+          error instanceof AllergyAssessmentError &&
+          error.code === expectedCode &&
+          error.retryable === false &&
+          getVerificationErrorActionPlan({
+            code: error.code,
+            retryable: error.retryable,
+            message: error.userMessage,
+          }).primaryAction === 'reauthenticate',
+      );
+    }
+
+    // 21i. 404 -> NOT_FOUND (retryable: false)
+    globalThis.fetch = async () => createMockJsonResponse(404, { code: 'NOT_FOUND' });
+    await assert.rejects(
+      () =>
+        requestLimitedAllergyAssessment({
+          productId: '42',
+          accountId: 'user-a',
+          confirmed: true,
+        }),
+      (error) =>
+        error instanceof AllergyAssessmentError &&
+        error.code === 'NOT_FOUND' &&
+        error.retryable === false,
+    );
+
+    // Sanity check: all 5 scope labels exist
+    assert.equal(Object.keys(NOT_CHECKED_SCOPE_DESCRIPTIONS).length, 5);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

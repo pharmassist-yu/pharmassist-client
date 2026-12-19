@@ -1,6 +1,9 @@
 import {
   type AllergyAssessmentOutcome,
+  type AllergyAssessmentStatus,
+  type AllergyNoMatch,
   type ProductVerificationSummary,
+  type WarningSourceStatusWire,
 } from '@/services/allergyAssessmentContract';
 import { type BoundAllergyAssessmentResult } from '@/services/allergyAssessment';
 import { type ProductVerificationErrorState } from '@/services/productVerificationWorkflow';
@@ -15,33 +18,57 @@ export interface OutcomePresentationMeta {
   icon: 'warning-outline' | 'information-circle-outline' | 'alert-circle-outline';
 }
 
+export interface AssessmentWarningViewItem {
+  key: string;
+  ingredientName: string;
+  sourceStatus: WarningSourceStatusWire;
+  sourceBadgeLabel: string;
+  isSourceMissing: boolean;
+  isComponentUnverified: boolean;
+  isAllergyRetired: boolean;
+  message: string;
+}
+
 export interface AssessmentResultViewModel {
   outcomeMeta: OutcomePresentationMeta;
+  isPartiallyIncomplete: boolean;
+  partialIncompleteBadgeLabel: string | null;
+  warnings: AssessmentWarningViewItem[];
   matchedAllergens: string[];
-  emptyMatchNotice: string | null;
-  uncheckedFactors: string[];
-  additionalReasons: string[];
+  unavailableCheckMessages: string[];
+  scopeLimitationLead: string;
+  notCheckedScopeItems: string[];
   hasSources: boolean;
   emptySourcesNotice: string | null;
   disclaimer: string;
 }
 
 export type VerificationErrorPrimaryAction =
-  'retry' | 'reauthenticate' | 'return_to_confirmation' | 'select_alternative';
+  | 'retry'
+  | 'reauthenticate'
+  | 'go_to_health_profile'
+  | 'return_to_confirmation'
+  | 'select_alternative';
 
 export interface VerificationErrorActionPlan {
   primaryAction: VerificationErrorPrimaryAction;
   canRetry: boolean;
   canReauthenticate: boolean;
+  canGoToHealthProfile: boolean;
   canReturnToConfirmation: boolean;
   canSelectAlternative: boolean;
 }
 
-export const EMPTY_MATCHED_ALLERGENS_NOTICE =
-  'Kayıtlı alerji bilgilerinizle olası bir eşleşme bildirildi, ancak eşleşen spesifik etken madde ayrıca listelenmedi.';
+export const PARTIAL_INCOMPLETE_BADGE_LABEL = 'Değerlendirme Kısmen Eksik';
+
+export const SCOPE_LIMITATION_LEAD =
+  'Bu kontrol yalnızca profilinizde kayıtlı etken madde alerjilerini karşılaştırır. Aşağıdaki alanlar bu değerlendirmeye dahil değildir:';
+
+export const MATCH_EMPTY_SOURCES_NOTICE =
+  'Bu eşleşme için doğrulanmış güncel KÜB kaynağı bulunamadı; ilaç kaydının mevcut kaynaklarını sayfanın altındaki Kaynak Referansları bölümünden inceleyebilirsiniz.';
 
 export const EMPTY_ASSESSMENT_SOURCES_NOTICE =
-  'Bu değerlendirme yanıtında ayrıca kaynak bağlantısı dönülmedi; ilaç kaydının resmi kaynaklarını sayfanın altındaki Kaynak Referansları bölümünden inceleyebilirsiniz.';
+  'Bu değerlendirme yanıtında eşleşme uyarısına bağlı ayrı bir KÜB kaynağı dönülmedi; ilaç kaydının resmi kaynaklarını sayfanın altındaki Kaynak Referansları bölümünden inceleyebilirsiniz.';
 
 export function normalizeTurkishComparisonText(value: string): string {
   return value.trim().toLocaleLowerCase('tr-TR');
@@ -80,35 +107,55 @@ export function getOverallRecordGapNotice(summary: ProductVerificationSummary): 
   return 'Bu ilacın genel kaydı henüz resmi kaynaklarla tam olarak doğrulanmamıştır.';
 }
 
-export function getOutcomePresentation(outcome: AllergyAssessmentOutcome): OutcomePresentationMeta {
+export function getOutcomePresentation(
+  outcome: AllergyAssessmentOutcome,
+  options?: {
+    assessmentStatus?: AllergyAssessmentStatus;
+    noMatch?: AllergyNoMatch | null;
+  },
+): OutcomePresentationMeta {
   if (outcome === 'match_found') {
+    const isPartiallyIncomplete = options?.assessmentStatus === 'incomplete';
     return {
       tone: 'danger',
-      badgeLabel: 'Olası Eşleşme',
-      title: 'Kayıtlı alerjilerinizle olası eşleşme bulundu',
-      description:
-        'Onayladığınız bu ilacın etken maddeleri ile kayıtlı alerji profiliniz arasında olası bir çakışma tespit edildi. İlacı kullanmadan önce doktorunuza veya eczacınıza danışın.',
+      badgeLabel: 'Alerji Eşleşmesi',
+      title: 'Kayıtlı etken madde alerjinizle eşleşme bulundu',
+      description: isPartiallyIncomplete
+        ? 'Bu ilacın etken maddelerinden biri kayıtlı alerji profilinizle eşleşiyor; ancak değerlendirme bazı eksik veya doğrulanmamış bilgiler nedeniyle kısmen eksik kaldı. İlacı kullanmadan önce hekiminize veya eczacınıza danışın.'
+        : 'Onayladığınız bu ilacın etken maddeleri ile kayıtlı alerji profiliniz arasında eşleşme tespit edildi. İlacı kullanmadan önce hekiminize veya eczacınıza danışın.',
       icon: 'warning-outline',
     };
   }
 
   if (outcome === 'no_match_found') {
+    const noMatch = options?.noMatch;
+    if (noMatch?.basis === 'NONE_REPORTED') {
+      return {
+        tone: 'info',
+        badgeLabel: 'Bildirilmiş Alerji Yok',
+        title: 'Profilde bildirilmiş etken madde alerjisi bulunmuyor',
+        description: noMatch.message,
+        icon: 'information-circle-outline',
+      };
+    }
+
     return {
       tone: 'info',
-      badgeLabel: 'Kayıtlarda Eşleşme Yok',
-      title: 'Kayıtlı alerjilerle eşleşme bulunamadı',
+      badgeLabel: 'Etken Madde Eşleşmesi Yok',
+      title: 'Kayıtlı etken madde alerjisiyle eşleşme bulunmadı',
       description:
-        'Kayıtlı alerji listeniz ile bu ilacın değerlendirilen etken maddeleri arasında eşleşme bulunmadı. Bu sonuç ilacın tamamen güvenli veya size uygun olduğu anlamına gelmez.',
+        noMatch?.message ??
+        'Profilinizde kayıtlı etken madde alerjileri ile bu ürünün kontrol edilen etken maddeleri arasında aynı etken madde bulunmadı.',
       icon: 'information-circle-outline',
     };
   }
 
   return {
     tone: 'warning',
-    badgeLabel: 'Eksik Bilgi',
-    title: 'Eksik bilgi nedeniyle değerlendirme tamamlanamadı',
+    badgeLabel: 'Değerlendirme Eksik',
+    title: 'Değerlendirme tamamlanamadı — sonuç eksik',
     description:
-      'İlaç kaydı veya alerji profili bilgileri tam olmadığı için sınırlı alerji karşılaştırması tamamlanamadı.',
+      'Eksik veya doğrulanmamış kayıtlar nedeniyle bu ürün için tam bir alerji karşılaştırması yapılamadı; bu sonuç güvenlik güvencesi vermez. İlacı kullanmadan önce hekiminize veya eczacınıza danışın.',
     icon: 'alert-circle-outline',
   };
 }
@@ -116,28 +163,54 @@ export function getOutcomePresentation(outcome: AllergyAssessmentOutcome): Outco
 export function buildAssessmentResultViewModel(
   result: BoundAllergyAssessmentResult,
 ): AssessmentResultViewModel {
-  const outcomeMeta = getOutcomePresentation(result.outcome);
-  const matchedAllergens = deduplicateTurkishStrings(result.matchedAllergens);
-  const uncheckedFactors = deduplicateTurkishStrings(result.uncheckedFactors);
+  const outcomeMeta = getOutcomePresentation(result.outcome, {
+    assessmentStatus: result.assessmentStatus,
+    noMatch: result.noMatch,
+  });
 
-  const uncheckedKeySet = new Set(uncheckedFactors.map(normalizeTurkishComparisonText));
-  const additionalReasons = deduplicateTurkishStrings(
+  const isPartiallyIncomplete =
+    result.outcome === 'match_found' && result.assessmentStatus === 'incomplete';
+
+  const warnings: AssessmentWarningViewItem[] = result.warnings.map((warning, index) => ({
+    key: `${warning.allergyIngredientId}-${warning.componentIngredientId}-${index}`,
+    ingredientName: warning.ingredientName,
+    sourceStatus: warning.sourceStatus,
+    sourceBadgeLabel:
+      warning.sourceStatus === 'CURRENT_KUB'
+        ? "Güncel KÜB'de Doğrulandı"
+        : 'Güncel KÜB Kaynağı Yok',
+    isSourceMissing: warning.sourceStatus === 'CURRENT_KUB_NOT_FOUND',
+    isComponentUnverified: warning.componentVerification === 'UNVERIFIED',
+    isAllergyRetired: warning.allergyRetired,
+    message: warning.message,
+  }));
+
+  const matchedAllergens = deduplicateTurkishStrings(result.matchedAllergens);
+  const unavailableCheckMessages = deduplicateTurkishStrings(
     result.reasons.map((reason) => reason.message),
-  ).filter((message) => !uncheckedKeySet.has(normalizeTurkishComparisonText(message)));
+  );
+  const notCheckedScopeItems = deduplicateTurkishStrings(
+    result.notCheckedScope.map((item) => item.label),
+  );
 
   const hasSources = result.sources.length > 0;
+  const emptySourcesNotice = hasSources
+    ? null
+    : result.outcome === 'match_found'
+      ? MATCH_EMPTY_SOURCES_NOTICE
+      : EMPTY_ASSESSMENT_SOURCES_NOTICE;
 
   return {
     outcomeMeta,
+    isPartiallyIncomplete,
+    partialIncompleteBadgeLabel: isPartiallyIncomplete ? PARTIAL_INCOMPLETE_BADGE_LABEL : null,
+    warnings,
     matchedAllergens,
-    emptyMatchNotice:
-      result.outcome === 'match_found' && matchedAllergens.length === 0
-        ? EMPTY_MATCHED_ALLERGENS_NOTICE
-        : null,
-    uncheckedFactors,
-    additionalReasons,
+    unavailableCheckMessages,
+    scopeLimitationLead: SCOPE_LIMITATION_LEAD,
+    notCheckedScopeItems,
     hasSources,
-    emptySourcesNotice: hasSources ? null : EMPTY_ASSESSMENT_SOURCES_NOTICE,
+    emptySourcesNotice,
     disclaimer: result.disclaimer,
   };
 }
@@ -145,11 +218,23 @@ export function buildAssessmentResultViewModel(
 export function getVerificationErrorActionPlan(
   error: ProductVerificationErrorState,
 ): VerificationErrorActionPlan {
+  if (error.code === 'TCKN_REQUIRED') {
+    return {
+      primaryAction: 'go_to_health_profile',
+      canRetry: false,
+      canReauthenticate: true,
+      canGoToHealthProfile: true,
+      canReturnToConfirmation: false,
+      canSelectAlternative: false,
+    };
+  }
+
   if (error.code === 'UNAUTHORIZED' || error.code === 'FORBIDDEN') {
     return {
       primaryAction: 'reauthenticate',
       canRetry: false,
       canReauthenticate: true,
+      canGoToHealthProfile: false,
       canReturnToConfirmation: false,
       canSelectAlternative: true,
     };
@@ -160,6 +245,7 @@ export function getVerificationErrorActionPlan(
       primaryAction: 'return_to_confirmation',
       canRetry: false,
       canReauthenticate: false,
+      canGoToHealthProfile: false,
       canReturnToConfirmation: true,
       canSelectAlternative: true,
     };
@@ -170,6 +256,7 @@ export function getVerificationErrorActionPlan(
       primaryAction: 'select_alternative',
       canRetry: false,
       canReauthenticate: false,
+      canGoToHealthProfile: false,
       canReturnToConfirmation: false,
       canSelectAlternative: true,
     };
@@ -180,6 +267,7 @@ export function getVerificationErrorActionPlan(
       primaryAction: 'retry',
       canRetry: true,
       canReauthenticate: false,
+      canGoToHealthProfile: false,
       canReturnToConfirmation: false,
       canSelectAlternative: true,
     };
@@ -189,6 +277,7 @@ export function getVerificationErrorActionPlan(
     primaryAction: 'select_alternative',
     canRetry: false,
     canReauthenticate: false,
+    canGoToHealthProfile: false,
     canReturnToConfirmation: false,
     canSelectAlternative: true,
   };
