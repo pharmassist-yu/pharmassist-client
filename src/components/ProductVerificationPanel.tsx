@@ -442,6 +442,7 @@ export function ProductVerificationPanel({
           return (
             <View style={styles.sectionBody}>
               <View
+                accessibilityRole="alert"
                 accessibilityLiveRegion="polite"
                 style={[styles.statusNoticeBanner, styles.errorNoticeBanner]}
               >
