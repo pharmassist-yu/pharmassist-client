@@ -4,7 +4,7 @@
 
 The preview is available from **Ana Sayfa → İlaç Hatırlatıcı Prototipi**. It
 opens a daily reminder list for the synthetic **Örnek İlaç**. Choose
-**Hatırlatma saati aç**, adjust the hour or minutes, then select
+**Hatırlatma saati seç**, adjust the hour or minutes, then select
 **Hatırlatıcıyı Onayla** to return to the list with the simulated reminder.
 Returning to Ana Sayfa and reopening the preview starts with an empty list.
 

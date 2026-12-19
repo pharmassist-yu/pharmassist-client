@@ -1,24 +1,29 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router, useNavigation } from 'expo-router';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Colors } from '@/constants/colors';
 import { FontSizes } from '@/constants/typography';
+import { useReminderPreview } from '@/contexts/ReminderPreviewContext';
 import { adjustReminderTime } from '@/services/reminderPreview';
 
 type PreviewStep = 'daily' | 'schedule';
 
 const INITIAL_REMINDER_TIME = '09:00';
 
-export default function RemindersScreen() {
-  const [step, setStep] = useState<PreviewStep>('daily');
+export default function ReminderPreviewScreen({ step }: { step: PreviewStep }) {
+  const navigation = useNavigation();
   const [selectedTime, setSelectedTime] = useState(INITIAL_REMINDER_TIME);
-  const [simulatedTime, setSimulatedTime] = useState<string | null>(null);
+  const { simulatedTime, setSimulatedTime } = useReminderPreview();
 
   const handleBack = () => {
     if (step === 'schedule') {
-      setStep('daily');
+      if ((navigation.getState()?.index ?? 0) > 0) {
+        router.back();
+      } else {
+        router.replace('/reminders');
+      }
       return;
     }
 
@@ -29,27 +34,13 @@ export default function RemindersScreen() {
     }
   };
 
-  useEffect(() => {
-    if (step !== 'schedule') {
-      return;
-    }
-
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      setStep('daily');
-      return true;
-    });
-
-    return () => subscription.remove();
-  }, [step]);
-
   const openScheduleForm = () => {
-    setSelectedTime(INITIAL_REMINDER_TIME);
-    setStep('schedule');
+    router.push('/reminders/schedule');
   };
 
   const confirmSchedule = () => {
     setSimulatedTime(selectedTime);
-    setStep('daily');
+    handleBack();
   };
 
   return (
@@ -126,7 +117,7 @@ export default function RemindersScreen() {
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              onPress={() => setStep('daily')}
+              onPress={handleBack}
               style={({ pressed }) => [styles.cancelButton, pressed && styles.pressed]}
             >
               <Text style={styles.cancelButtonText}>Vazgeç</Text>
