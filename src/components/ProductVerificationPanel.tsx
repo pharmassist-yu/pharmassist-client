@@ -292,7 +292,7 @@ function PendingConfirmationView({
           onPress={onReject}
           style={({ pressed }) => [styles.dangerSecondaryButton, pressed && styles.pressed]}
         >
-          <Ionicons name="close-circle-outline" size={18} color={Colors.danger} />
+          <Ionicons name="close-circle-outline" size={16} color={Colors.danger} />
           <Text style={styles.dangerSecondaryButtonText}>Bu İlaç Değil</Text>
         </Pressable>
 
@@ -401,7 +401,7 @@ export function ProductVerificationPanel({
               style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
             >
               <Ionicons name="arrow-undo-outline" size={16} color={Colors.primary} />
-              <Text style={styles.secondaryButtonText}>Doğrulamaya Geri Dön</Text>
+              <Text style={styles.secondaryButtonText}>Doğrulamaya Dön</Text>
             </Pressable>
           </View>
         </View>
@@ -424,7 +424,7 @@ export function ProductVerificationPanel({
             onPress={onCancelAssessment}
             style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
           >
-            <Ionicons name="close-outline" size={18} color={Colors.primary} />
+            <Ionicons name="close-outline" size={16} color={Colors.primary} />
             <Text style={styles.secondaryButtonText}>İptal Et</Text>
           </Pressable>
         </View>
@@ -484,7 +484,7 @@ export function ProductVerificationPanel({
                   >
                     <Ionicons
                       name="person-circle-outline"
-                      size={18}
+                      size={plan.primaryAction === 'go_to_health_profile' ? 18 : 16}
                       color={
                         plan.primaryAction === 'go_to_health_profile'
                           ? Colors.white
@@ -517,7 +517,7 @@ export function ProductVerificationPanel({
                   >
                     <Ionicons
                       name="log-in-outline"
-                      size={18}
+                      size={plan.primaryAction === 'reauthenticate' ? 18 : 16}
                       color={
                         plan.primaryAction === 'reauthenticate' ? Colors.white : Colors.primary
                       }
@@ -560,7 +560,7 @@ export function ProductVerificationPanel({
                   >
                     <Ionicons
                       name="search-outline"
-                      size={16}
+                      size={plan.primaryAction === 'select_alternative' ? 18 : 16}
                       color={
                         plan.primaryAction === 'select_alternative' ? Colors.white : Colors.primary
                       }
@@ -611,7 +611,7 @@ export function ProductVerificationPanel({
                   >
                     <Ionicons
                       name={viewModel.outcomeMeta.icon}
-                      size={13}
+                      size={12}
                       color={toneColors.accent}
                     />
                     <Text style={[styles.fieldStatusText, { color: toneColors.accent }]}>
@@ -630,7 +630,7 @@ export function ProductVerificationPanel({
                           },
                         ]}
                       >
-                        <Ionicons name="alert-circle-outline" size={13} color={Colors.warning} />
+                        <Ionicons name="alert-circle-outline" size={12} color={Colors.warning} />
                         <Text style={[styles.fieldStatusText, { color: Colors.warning }]}>
                           {viewModel.partialIncompleteBadgeLabel}
                         </Text>
@@ -677,7 +677,7 @@ export function ProductVerificationPanel({
                                     ? 'alert-circle-outline'
                                     : 'document-text-outline'
                                 }
-                                size={13}
+                                size={12}
                                 color={warning.isSourceMissing ? Colors.warning : Colors.primary}
                               />
                               <Text
@@ -706,7 +706,7 @@ export function ProductVerificationPanel({
                               >
                                 <Ionicons
                                   name="alert-circle-outline"
-                                  size={13}
+                                  size={12}
                                   color={Colors.warning}
                                 />
                                 <Text style={[styles.fieldStatusText, { color: Colors.warning }]}>
@@ -727,7 +727,7 @@ export function ProductVerificationPanel({
                               >
                                 <Ionicons
                                   name="time-outline"
-                                  size={13}
+                                  size={12}
                                   color={Colors.textSecondary}
                                 />
                                 <Text
@@ -1022,10 +1022,12 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
     flexShrink: 0,
+    maxWidth: '100%',
   },
   fieldStatusText: {
     fontSize: FontSizes.xs,
     fontWeight: '600',
+    flexShrink: 1,
   },
   ingredientsList: {
     gap: 8,
@@ -1072,7 +1074,7 @@ const styles = StyleSheet.create({
   },
   primaryButton: {
     minHeight: 48,
-    paddingHorizontal: 20,
+    paddingHorizontal: 18,
     paddingVertical: 12,
     borderRadius: 12,
     backgroundColor: Colors.primary,
@@ -1146,6 +1148,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     maxWidth: 480,
   },
+  // Intentional 3-tier card hierarchy: sectionCard 18 > outcomeCard 14 > fieldCard/warningCard/detailBlock/sourceItem 12
   outcomeCard: {
     borderWidth: 1,
     borderRadius: 12,

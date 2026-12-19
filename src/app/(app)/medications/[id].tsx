@@ -1312,7 +1312,7 @@ const styles = StyleSheet.create({
   },
   primaryButton: {
     minHeight: 48,
-    paddingHorizontal: 20,
+    paddingHorizontal: 18,
     paddingVertical: 12,
     borderRadius: 12,
     backgroundColor: Colors.primary,

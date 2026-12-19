@@ -145,7 +145,7 @@ export function getOutcomePresentation(
       title: 'Kayıtlı etken madde alerjisiyle eşleşme bulunmadı',
       description:
         noMatch?.message ??
-        'Profilinizde kayıtlı etken madde alerjileri ile bu ürünün kontrol edilen etken maddeleri arasında aynı etken madde bulunmadı.',
+        'Profilinizde kayıtlı etken madde alerjileri ile bu ilacın kontrol edilen etken maddeleri arasında aynı etken madde bulunmadı.',
       icon: 'information-circle-outline',
     };
   }
@@ -155,7 +155,7 @@ export function getOutcomePresentation(
     badgeLabel: 'Değerlendirme Eksik',
     title: 'Değerlendirme tamamlanamadı — sonuç eksik',
     description:
-      'Eksik veya doğrulanmamış kayıtlar nedeniyle bu ürün için tam bir alerji karşılaştırması yapılamadı; bu sonuç güvenlik güvencesi vermez. İlacı kullanmadan önce hekiminize veya eczacınıza danışın.',
+      'Eksik veya doğrulanmamış kayıtlar nedeniyle bu ilaç için tam bir alerji karşılaştırması yapılamadı; bu sonuç güvenlik güvencesi vermez. İlacı kullanmadan önce hekiminize veya eczacınıza danışın.',
     icon: 'alert-circle-outline',
   };
 }
