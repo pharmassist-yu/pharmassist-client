@@ -1,6 +1,6 @@
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { router, type Href } from 'expo-router';
+import { router, useLocalSearchParams, type Href } from 'expo-router';
 import {
   ActivityIndicator,
   Keyboard,
@@ -264,6 +264,20 @@ export default function MedicationSearchScreen() {
     [abortActiveRequest],
   );
 
+  const params = useLocalSearchParams<{ q?: string | string[] }>();
+  const rawRouteQuery = Array.isArray(params.q) ? (params.q[0] ?? '') : (params.q ?? '');
+  const routeQuery = rawRouteQuery.trim();
+  const appliedRouteQueryRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (routeQuery.length === 0 || routeQuery === appliedRouteQueryRef.current) {
+      return;
+    }
+    appliedRouteQueryRef.current = routeQuery;
+    setQuery(routeQuery);
+    void runSearch(routeQuery, 'name', { resetSortOnComplete: true });
+  }, [routeQuery, runSearch]);
+
   const displayedItems = useMemo(() => {
     if (searchState.status !== 'success') {
       return [];
@@ -347,7 +361,11 @@ export default function MedicationSearchScreen() {
 
   const handleSelectMedication = (item: MedicationSearchItem) => {
     setIsSortMenuOpen(false);
-    router.push({ pathname: '/medications/[id]', params: { id: item.id } });
+    const activeQuery = searchState.status === 'success' ? searchState.query.trim() : query.trim();
+    router.push({
+      pathname: '/medications/[id]',
+      params: activeQuery.length > 0 ? { id: item.id, q: activeQuery } : { id: item.id },
+    });
   };
 
   const isInvalid = searchState.status === 'invalid';
@@ -466,22 +484,17 @@ export default function MedicationSearchScreen() {
         />
 
         {isOCRAvailable() && (
-          <Pressable
-            style={styles.mobileSearchButton}
-            onPress={() => router.push('/ocr-test')}
-           >
+          <Pressable style={styles.mobileSearchButton} onPress={() => router.push('/ocr-test')}>
             <Ionicons name="camera-outline" size={20} color={Colors.white} />
             <Text style={styles.searchButtonText}>OCR Testi</Text>
-           </Pressable>
+          </Pressable>
         )}
         {__DEV__ && (
           <Pressable
             style={styles.secondaryButton}
             onPress={() => router.push('/speech-poc' as Href)}
           >
-            <Text style={styles.secondaryButtonText}>
-              [DEV] Sesli arama denemesi (P-19a)
-            </Text>
+            <Text style={styles.secondaryButtonText}>[DEV] Sesli arama denemesi (P-19a)</Text>
           </Pressable>
         )}
         <View style={[styles.searchArea, isDesktop && styles.searchPanelDesktop]}>

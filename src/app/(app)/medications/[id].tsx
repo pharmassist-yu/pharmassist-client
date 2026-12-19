@@ -1,6 +1,6 @@
-import { type ComponentProps, useEffect, useState } from 'react';
+import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, type Href } from 'expo-router';
 import {
   ActivityIndicator,
   Linking,
@@ -28,6 +28,17 @@ import {
 } from '@/services/medicationDetails';
 import { type MedicationTagTone } from '@/services/medicationSearch';
 import { toSearchableText } from '@/services/medicationSearchValidation';
+import { ProductVerificationPanel } from '@/components/ProductVerificationPanel';
+import { useAuth } from '@/contexts/AuthContext';
+import { requestLimitedAllergyAssessment } from '@/services/allergyAssessment';
+import {
+  createInitialProductVerificationState,
+  createProductVerificationController,
+  getBoundAssessmentResult,
+  type AccountContext,
+  type ProductVerificationController,
+  type ProductVerificationState,
+} from '@/services/productVerificationWorkflow';
 
 type DetailsState =
   | { status: 'loading' }
@@ -186,9 +197,18 @@ export default function MedicationDetailsScreen() {
     : availableContentWidth - 36;
   const isDosageHorizontal = cardInnerWidth >= HORIZONTAL_DOSAGE_MIN_INNER_WIDTH;
 
-  const params = useLocalSearchParams<{ id?: string | string[] }>();
+  const params = useLocalSearchParams<{ id?: string | string[]; q?: string | string[] }>();
   const medicationId = Array.isArray(params.id) ? (params.id[0] ?? '') : (params.id ?? '');
   const trimmedId = medicationId.trim();
+  const rawSearchQuery = Array.isArray(params.q) ? (params.q[0] ?? '') : (params.q ?? '');
+  const trimmedSearchQuery = rawSearchQuery.trim();
+  const searchBackHref = useMemo<Href>(
+    () =>
+      trimmedSearchQuery
+        ? { pathname: '/medication-search', params: { q: trimmedSearchQuery } }
+        : '/medication-search',
+    [trimmedSearchQuery],
+  );
 
   const [retryCount, setRetryCount] = useState(0);
   const [fetchResult, setFetchResult] = useState<FetchResult | null>(null);
@@ -246,13 +266,89 @@ export default function MedicationDetailsScreen() {
       ? fetchResult
       : { status: 'loading' };
 
-  const handleBackToSearch = () => {
+  const { session, sessionId, signOut } = useAuth();
+  const activeAccountId = session?.patient.userId ?? null;
+  const activeAccount = useMemo<AccountContext | null>(
+    () => (activeAccountId ? { accountId: activeAccountId, sessionId } : null),
+    [activeAccountId, sessionId],
+  );
+
+  const readyMedicationId =
+    state.status === 'success' && state.data.id === trimmedId ? state.data.id : null;
+
+  const verificationControllerRef = useRef<ProductVerificationController | null>(null);
+  const [verificationState, setVerificationState] = useState<ProductVerificationState>(() =>
+    createInitialProductVerificationState(activeAccount),
+  );
+
+  useEffect(() => {
+    const controller = createProductVerificationController({
+      requestAssessment: requestLimitedAllergyAssessment,
+      onStateChange: setVerificationState,
+    });
+    verificationControllerRef.current = controller;
+
+    return () => {
+      controller.dispose();
+      if (verificationControllerRef.current === controller) {
+        verificationControllerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = verificationControllerRef.current;
+    if (!controller) {
+      return;
+    }
+
+    const account = activeAccountId ? { accountId: activeAccountId, sessionId } : null;
+    controller.syncAccount(account);
+
+    if (account && readyMedicationId) {
+      controller.selectProduct(readyMedicationId, account);
+    } else {
+      controller.cancel();
+    }
+  }, [activeAccountId, sessionId, readyMedicationId]);
+
+  const boundAssessmentResult = useMemo(
+    () => getBoundAssessmentResult(verificationState, activeAccount, readyMedicationId),
+    [verificationState, activeAccount, readyMedicationId],
+  );
+
+  const handleBackToSearch = useCallback(() => {
+    verificationControllerRef.current?.cancel();
     if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace('/medication-search');
+      router.replace(searchBackHref);
     }
-  };
+  }, [searchBackHref]);
+
+  const handleConfirmMedication = useCallback(() => {
+    void verificationControllerRef.current?.confirm();
+  }, []);
+
+  const handleRejectMedication = useCallback(() => {
+    verificationControllerRef.current?.reject();
+  }, []);
+
+  const handleReturnToConfirmation = useCallback(() => {
+    if (!readyMedicationId || !activeAccount) {
+      return;
+    }
+    verificationControllerRef.current?.selectProduct(readyMedicationId, activeAccount);
+  }, [readyMedicationId, activeAccount]);
+
+  const handleRetryAssessment = useCallback(() => {
+    void verificationControllerRef.current?.retry();
+  }, []);
+
+  const handleReauthenticate = useCallback(() => {
+    verificationControllerRef.current?.cancel();
+    void signOut();
+  }, [signOut]);
 
   const renderHeader = () => {
     if (isDesktop) {
@@ -276,7 +372,7 @@ export default function MedicationDetailsScreen() {
       <ScreenHeader
         title="İlaç Detayları"
         showBack
-        backFallback="/medication-search"
+        backFallback={searchBackHref}
         hideBackOnDesktop
       />
     );
@@ -528,6 +624,20 @@ export default function MedicationDetailsScreen() {
             </View>
           )}
         </View>
+
+        <ProductVerificationPanel
+          medication={medication}
+          workflowState={verificationState}
+          boundResult={boundAssessmentResult}
+          isDesktop={isDesktop}
+          onConfirm={handleConfirmMedication}
+          onReject={handleRejectMedication}
+          onCancelAssessment={handleReturnToConfirmation}
+          onReturnToConfirmation={handleReturnToConfirmation}
+          onRetry={handleRetryAssessment}
+          onSelectAlternative={handleBackToSearch}
+          onReauthenticate={handleReauthenticate}
+        />
 
         {/* Core Modules (Web: 2-column grid matching Figma; Row 3 reserved for future Interactions & Equivalents issues) */}
         {isTwoColumnGrid ? (
