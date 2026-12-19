@@ -1,8 +1,9 @@
-import { type ComponentProps, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, router } from 'expo-router';
 import { DateTimePicker } from '@expo/ui/community/datetime-picker';
 import {
+  ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -18,6 +19,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useIsDesktop } from '@/components/AppShell';
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { ProfileListSection } from '@/components/ProfileListSection';
 import { Colors } from '@/constants/colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { FontSizes } from '@/constants/typography';
@@ -26,53 +28,22 @@ import {
   formatDateOfBirth,
   formatDateOfBirthInput,
   parseDateOfBirth,
-  validateHealthRecordSelection,
-  validatePersonalHealthInformation,
   type PersonalHealthInformationErrors,
 } from '@/services/healthProfileValidation';
+import type { PersonalHealthInformation } from '@/types/healthProfile';
+import { getSessionGeneration } from '@/services/authTransport';
 import {
-  type AllergyCategory,
-  type HealthRecord,
-  type PersonalHealthInformation,
-} from '@/types/healthProfile';
-
-type RecordKind = 'condition' | 'allergy';
-type RecordAction = 'add' | 'edit' | 'remove';
-
-interface RecordEditor {
-  kind: RecordKind;
-  action: RecordAction;
-  record?: HealthRecord;
-  selectedId?: string;
-  error?: string;
-}
-
-const EMPTY_PERSONAL_INFORMATION: PersonalHealthInformation = {
-  fullName: '',
-  email: '',
-  dateOfBirth: '',
-  sexId: '',
-  pregnancyStatusId: '',
-  breastfeedingStatusId: '',
-};
-
-const CONDITION_OPTIONS: HealthRecord[] = [
-  { id: 'condition-asthma', name: 'Astım' },
-  { id: 'condition-hypertension', name: 'Hipertansiyon' },
-  { id: 'condition-type-2-diabetes', name: 'Tip 2 diyabet' },
-  { id: 'condition-migraine', name: 'Migren' },
-];
-
-const ALLERGY_OPTIONS: HealthRecord[] = [
-  { id: 'allergy-penicillin', name: 'Penisilin', category: 'Etken Madde' },
-  { id: 'allergy-paracetamol', name: 'Parasetamol', category: 'Etken Madde' },
-  { id: 'allergy-ibuprofen', name: 'İbuprofen', category: 'Etken Madde' },
-  { id: 'allergy-lactose', name: 'Laktoz', category: 'Yardımcı Madde' },
-  { id: 'allergy-gelatin', name: 'Jelatin', category: 'Yardımcı Madde' },
-  { id: 'allergy-corn-starch', name: 'Mısır nişastası', category: 'Yardımcı Madde' },
-];
-
-const ALLERGY_CATEGORIES: AllergyCategory[] = ['Etken Madde', 'Yardımcı Madde'];
+  isProfileRequestCurrent,
+  loadDemographics,
+  loadProfile,
+  profileErrorMessage,
+  saveDemographics,
+  toPersonalInformation,
+  validateDemographicDraft,
+  type ProfileRequest,
+  type ProfileSnapshot,
+} from '@/services/healthProfileApi';
+import type { AuthenticatedPatient } from '@/services/api';
 
 interface ChoiceOption {
   id: string;
@@ -96,11 +67,13 @@ function RadioGroup({
   options,
   selectedId,
   onSelect,
+  disabled,
 }: {
   label: string;
   options: ChoiceOption[];
   selectedId?: string;
   onSelect: (id: string) => void;
+  disabled?: boolean;
 }) {
   return (
     <View style={styles.choiceGroup} accessibilityLabel={label} accessibilityRole="radiogroup">
@@ -115,6 +88,7 @@ function RadioGroup({
               accessibilityLabel={option.label}
               aria-checked={isSelected}
               accessibilityState={{ checked: isSelected, selected: isSelected }}
+              disabled={disabled}
               onPress={() => onSelect(option.id)}
               style={[styles.choiceOption, isSelected && styles.choiceOptionSelected]}
             >
@@ -135,228 +109,97 @@ function RadioGroup({
   );
 }
 
-interface HealthRecordsSectionProps {
-  kind: RecordKind;
-  title: string;
-  icon: ComponentProps<typeof Ionicons>['name'];
-  records: HealthRecord[];
-  emptyMessage: string;
-  onAction: (editor: RecordEditor) => void;
-}
-
-function HealthRecordsSection({
-  kind,
-  title,
-  icon,
-  records,
-  emptyMessage,
-  onAction,
-}: HealthRecordsSectionProps) {
-  return (
-    <View style={styles.sectionCard}>
-      <View style={styles.sectionHeader}>
-        <View style={styles.sectionTitleGroup}>
-          <View style={styles.sectionIcon}>
-            <Ionicons name={icon} size={20} color={Colors.primary} />
-          </View>
-          <Text style={styles.sectionTitle}>{title}</Text>
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${title} ekle`}
-          onPress={() => onAction({ kind, action: 'add' })}
-          style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}
-        >
-          <Ionicons name="add" size={18} color={Colors.primary} />
-          <Text style={styles.addButtonText}>Ekle</Text>
-        </Pressable>
-      </View>
-
-      {records.length === 0 ? (
-        <View style={styles.emptyState}>
-          <Ionicons name="document-text-outline" size={22} color={Colors.textMuted} />
-          <Text style={styles.emptyStateText}>{emptyMessage}</Text>
-        </View>
-      ) : (
-        <View style={styles.recordList}>
-          {records.map((record) => (
-            <View key={record.id} style={styles.recordRow}>
-              <View style={styles.recordNameGroup}>
-                <View style={styles.recordDot} />
-                <View style={styles.recordTextGroup}>
-                  <Text style={styles.recordName}>{record.name}</Text>
-                  {record.category && <Text style={styles.recordCategory}>{record.category}</Text>}
-                </View>
-              </View>
-              <View style={styles.recordActions}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`${record.name} kaydını düzenle`}
-                  onPress={() => onAction({ kind, action: 'edit', record })}
-                  style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
-                >
-                  <Ionicons name="create-outline" size={19} color={Colors.textSecondary} />
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`${record.name} kaydını kaldır`}
-                  onPress={() => onAction({ kind, action: 'remove', record })}
-                  style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
-                >
-                  <Ionicons name="trash-outline" size={18} color={Colors.danger} />
-                </Pressable>
-              </View>
-            </View>
-          ))}
-        </View>
-      )}
-    </View>
-  );
-}
-
-function RecordEditorModal({
-  editor,
-  onClose,
-  onSelect,
-  onSave,
-  onDelete,
-}: {
-  editor: RecordEditor | null;
-  onClose: () => void;
-  onSelect: (id: string) => void;
-  onSave: () => void;
-  onDelete: () => void;
-}) {
-  if (!editor) {
-    return null;
-  }
-
-  const isCondition = editor.kind === 'condition';
-  const recordType = isCondition ? 'kronik rahatsızlık' : 'alerji';
-  const title =
-    editor.action === 'add'
-      ? `${isCondition ? 'Rahatsızlık' : 'Alerji'} ekle`
-      : editor.action === 'edit'
-        ? `${isCondition ? 'Rahatsızlığı' : 'Alerjiyi'} düzenle`
-        : 'Kaydı kaldır';
-
-  return (
-    <Modal animationType="fade" onRequestClose={onClose} transparent visible>
-      <View style={styles.modalBackdrop}>
-        <View style={styles.modalCard}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>{title}</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Pencereyi kapat"
-              onPress={onClose}
-              style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}
-            >
-              <Ionicons name="close" size={22} color={Colors.textSecondary} />
-            </Pressable>
-          </View>
-
-          <ScrollView
-            accessibilityLabel={`${title} içeriği`}
-            contentContainerStyle={styles.modalContentContainer}
-            keyboardShouldPersistTaps="handled"
-            style={styles.modalContent}
-          >
-            {editor.action === 'remove' ? (
-              <Text style={styles.modalDescription}>
-                “{editor.record?.name}” {recordType} kaydını kaldırmak istediğinizden emin misiniz?
-              </Text>
-            ) : (
-              <>
-                <Text style={styles.modalDescription}>
-                  {isCondition
-                    ? 'Bir kronik rahatsızlık seçin.'
-                    : 'Etken Madde veya Yardımcı Madde alerjilerinden birini seçin.'}
-                </Text>
-                {isCondition ? (
-                  <RadioGroup
-                    label="Kronik rahatsızlık seçenekleri"
-                    options={CONDITION_OPTIONS.map(({ id, name }) => ({ id, label: name }))}
-                    selectedId={editor.selectedId}
-                    onSelect={onSelect}
-                  />
-                ) : (
-                  <View style={styles.allergyOptionGroups}>
-                    {ALLERGY_CATEGORIES.map((category) => (
-                      <RadioGroup
-                        key={category}
-                        label={category}
-                        options={ALLERGY_OPTIONS.filter(
-                          (option) => option.category === category,
-                        ).map(({ id, name }) => ({ id, label: name }))}
-                        selectedId={editor.selectedId}
-                        onSelect={onSelect}
-                      />
-                    ))}
-                  </View>
-                )}
-              </>
-            )}
-            {editor.error && <Text style={styles.errorText}>{editor.error}</Text>}
-          </ScrollView>
-
-          <View style={styles.modalActions}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Vazgeç"
-              onPress={onClose}
-              style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryButtonText}>Vazgeç</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={
-                editor.action === 'remove' ? 'Kaydı sil' : 'Değişiklikleri kaydet'
-              }
-              onPress={editor.action === 'remove' ? onDelete : onSave}
-              style={({ pressed }) => [
-                styles.primaryButton,
-                editor.action === 'remove' && styles.removeButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text
-                style={
-                  editor.action === 'remove' ? styles.removeButtonText : styles.primaryButtonText
-                }
-              >
-                {editor.action === 'remove' ? 'Sil' : 'Kaydet'}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </View>
-    </Modal>
-  );
-}
-
 export default function HealthProfileScreen() {
-  const { healthProfile, isAuthenticated, sessionId, tcknRegistered } = useAuth();
-  if (!isAuthenticated || !healthProfile) {
-    return null;
-  }
-  if (!tcknRegistered) {
-    return <Redirect href="/tckn-registration" />;
-  }
-  return <HealthProfileForm key={sessionId} />;
+  const { isAuthenticated, session, sessionId, tcknRegistered } = useAuth();
+  if (!isAuthenticated || !session) return null;
+  if (!tcknRegistered) return <Redirect href="/tckn-registration" />;
+  // A new account/session always gets a new loader and completely fresh form/list drafts.
+  return <ProfileLoader key={`${session.patient.userId}:${sessionId}`} patient={session.patient} />;
 }
 
-function HealthProfileForm() {
-  const { signOut, healthProfile, updateHealthProfile, reportActivity, tcknRegistered } = useAuth();
+function ProfileLoader({ patient }: { patient: AuthenticatedPatient }) {
+  const { signOut } = useAuth();
   const isDesktop = useIsDesktop();
+  const [generation] = useState(getSessionGeneration);
+  const [snapshot, setSnapshot] = useState<ProfileSnapshot | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const request = { generation, signal: controller.signal };
+    void loadProfile(request).then((profile) => {
+      if (isProfileRequestCurrent(request)) setSnapshot(profile);
+    }).catch((failure) => {
+      if (isProfileRequestCurrent(request)) setError(profileErrorMessage(failure));
+    });
+    return () => controller.abort();
+  }, [generation, attempt]);
+
+  if (snapshot) return <HealthProfileForm initialProfile={snapshot} patient={patient} generation={generation} />;
+  return (
+    <ScrollView contentContainerStyle={styles.scrollContent}>
+      <View style={styles.container}>
+        <ScreenHeader title="Sağlık Profili" />
+        <View style={styles.sectionCard}>
+          {error ? (
+            <>
+              <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>
+              <Pressable accessibilityRole="button" onPress={() => {
+                setError(null);
+                setAttempt((current) => current + 1);
+              }} style={styles.primaryButton}>
+                <Text style={styles.primaryButtonText}>Tekrar Dene</Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <ActivityIndicator color={Colors.primary} />
+              <Text style={styles.helperText}>Sağlık profili yükleniyor…</Text>
+            </>
+          )}
+        </View>
+        {!isDesktop && (
+          <Pressable accessibilityRole="button" onPress={() => {
+            void signOut();
+            router.replace('/welcome');
+          }} style={styles.logoutButton}>
+            <Ionicons name="log-out-outline" size={20} color={Colors.danger} />
+            <Text style={styles.logoutButtonText}>Çıkış Yap</Text>
+          </Pressable>
+        )}
+      </View>
+    </ScrollView>
+  );
+}
+
+function HealthProfileForm({ initialProfile, patient, generation }: {
+  initialProfile: ProfileSnapshot;
+  patient: AuthenticatedPatient;
+  generation: number;
+}) {
+  const { signOut, reportActivity, tcknRegistered } = useAuth();
+  const isDesktop = useIsDesktop();
+  const [demographics, setDemographics] = useState(initialProfile.demographics);
   const [profileDraft, setProfileDraft] = useState<PersonalHealthInformation>(
-    () => healthProfile?.personalInformation ?? EMPTY_PERSONAL_INFORMATION,
+    () => toPersonalInformation(initialProfile.demographics, patient),
   );
   const [profileSaved, setProfileSaved] = useState(false);
   const [profileErrors, setProfileErrors] = useState<PersonalHealthInformationErrors>({});
   const [hasSubmittedProfile, setHasSubmittedProfile] = useState(false);
-  const [editor, setEditor] = useState<RecordEditor | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [refreshed, setRefreshed] = useState(false);
+  const savingRef = useRef(false);
+  const scope = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    scope.current = controller;
+    return () => {
+      controller.abort();
+      scope.current = null;
+    };
+  }, []);
   const [isNativeDatePickerOpen, setNativeDatePickerOpen] = useState(false);
   const [datePickerDraft, setDatePickerDraft] = useState<Date | null>(null);
   const [webDateSelection, setWebDateSelection] = useState<{ start: number; end: number } | null>(
@@ -364,41 +207,46 @@ function HealthProfileForm() {
   );
   const webDateSelectionRef = useRef({ start: 0, end: 0 });
 
-  if (!healthProfile) {
-    return null;
-  }
-
-  const profile = healthProfile.personalInformation;
-  const age = calculateAge(profileDraft.dateOfBirth);
-  const profileHasChanges = (Object.keys(profileDraft) as (keyof PersonalHealthInformation)[]).some(
-    (key) => profile[key] !== profileDraft[key],
-  );
+  const profile = toPersonalInformation(demographics, patient);
+  const age = profileDraft.dateOfBirth === profile.dateOfBirth
+    ? demographics.age : calculateAge(profileDraft.dateOfBirth);
+  const profileHasChanges = (['dateOfBirth', 'sexId', 'pregnancyStatusId', 'breastfeedingStatusId'] as const)
+    .some((key) => profile[key] !== profileDraft[key]);
 
   const updateProfile = (key: keyof PersonalHealthInformation, value: string) => {
+    if (savingRef.current) return;
     reportActivity();
     const updated = { ...profileDraft, [key]: value };
     if (key === 'sexId' && value === 'male') {
-      updated.pregnancyStatusId = '';
-      updated.breastfeedingStatusId = '';
+      updated.pregnancyStatusId = 'unspecified';
+      updated.breastfeedingStatusId = 'unspecified';
     }
     setProfileDraft(updated);
     if (hasSubmittedProfile) {
-      setProfileErrors(validatePersonalHealthInformation(updated));
+      setProfileErrors(validateDemographicDraft(updated));
     }
     setProfileSaved(false);
   };
 
   const openNativeDatePicker = () => {
+    if (savingRef.current) return;
     Keyboard.dismiss();
     if (Platform.OS === 'ios') {
-      setDatePickerDraft(parseDateOfBirth(profileDraft.dateOfBirth) ?? new Date());
+      const date = parseDateOfBirth(profileDraft.dateOfBirth) ?? new Date();
+
+setDatePickerDraft(
+  new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), 12))
+);
     }
     setNativeDatePickerOpen(true);
   };
 
   const applyNativeDatePickerDraft = () => {
     if (datePickerDraft) {
-      updateProfile('dateOfBirth', formatDateOfBirth(datePickerDraft));
+      updateProfile(
+  'dateOfBirth',
+  datePickerDraft.toISOString().slice(0, 10).split('-').reverse().join('.')
+);
     }
     setDatePickerDraft(null);
     setNativeDatePickerOpen(false);
@@ -409,103 +257,74 @@ function HealthProfileForm() {
     setNativeDatePickerOpen(false);
   };
 
-  const openRecordEditor = (nextEditor: RecordEditor) => {
+  const beginOperation = (): ProfileRequest | null => {
+    const signal = scope.current?.signal;
+    if (savingRef.current || !signal) return null;
+    const request = { generation, signal };
+    if (!isProfileRequestCurrent(request)) return null;
+    savingRef.current = true;
+    setSaving(true);
+    setProfileSaved(false);
     reportActivity();
-    Keyboard.dismiss();
-    setEditor({
-      ...nextEditor,
-      selectedId: nextEditor.action === 'edit' ? nextEditor.record?.id : undefined,
-      error: undefined,
-    });
+    return request;
   };
 
-  const handleEditorSelect = (selectedId: string) => {
-    setEditor((current) => (current ? { ...current, selectedId, error: undefined } : current));
+  const finishOperation = (request: ProfileRequest) => {
+    if (isProfileRequestCurrent(request)) {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
-  const handleEditorSave = () => {
-    reportActivity();
-    if (!editor || editor.action === 'remove') {
-      return;
-    }
-
-    const recordKey = editor.kind === 'condition' ? 'conditions' : 'allergies';
-    const options = editor.kind === 'condition' ? CONDITION_OPTIONS : ALLERGY_OPTIONS;
-    const records = healthProfile[recordKey];
-    const validation = validateHealthRecordSelection(
-      editor.selectedId,
-      options,
-      records,
-      editor.action === 'edit' ? editor.record?.id : undefined,
-    );
-    if (!validation.valid) {
-      setEditor((current) => (current ? { ...current, error: validation.message } : current));
-      return;
-    }
-
-    if (
-      editor.action === 'edit' &&
-      (!editor.record || !records.some((record) => record.id === editor.record?.id))
-    ) {
-      setEditor((current) =>
-        current ? { ...current, error: 'Düzenlenecek kayıt bulunamadı.' } : current,
-      );
-      return;
-    }
-
-    const selectedRecord = validation.record;
-    updateHealthProfile((current) => ({
-      ...current,
-      [recordKey]:
-        editor.action === 'add'
-          ? [...current[recordKey], selectedRecord]
-          : current[recordKey].map((record) =>
-              record.id === editor.record?.id ? selectedRecord : record,
-            ),
-    }));
-    setEditor(null);
-  };
-
-  const handleEditorDelete = () => {
-    reportActivity();
-    if (!editor || editor.action !== 'remove' || !editor.record) {
-      return;
-    }
-
-    const recordKey = editor.kind === 'condition' ? 'conditions' : 'allergies';
-    updateHealthProfile((current) => ({
-      ...current,
-      [recordKey]: current[recordKey].filter((record) => record.id !== editor.record?.id),
-    }));
-    setEditor(null);
-  };
-
-  const handleProfileSave = () => {
+  const handleProfileSave = async () => {
+    if (savingRef.current) return;
     cancelNativeDatePickerDraft();
     setHasSubmittedProfile(true);
-    const errors = validatePersonalHealthInformation(profileDraft);
+    const errors = validateDemographicDraft(profileDraft);
     setProfileErrors(errors);
-    if (Object.keys(errors).length > 0 || !profileHasChanges) {
-      return;
-    }
+    if (Object.keys(errors).length > 0 || !profileHasChanges) return;
+    const request = beginOperation();
+    if (!request) return;
+    setSaveError(null);
+    try {
+      const saved = await saveDemographics(profileDraft, demographics.version, request);
+      if (isProfileRequestCurrent(request)) {
+        setDemographics(saved);
+        setProfileDraft(toPersonalInformation(saved, patient));
+        setProfileSaved(true);
+        setRefreshed(false);
+        setHasSubmittedProfile(false);
+      }
+    } catch (failure) {
+      if (isProfileRequestCurrent(request)) setSaveError(profileErrorMessage(failure));
+    } finally { finishOperation(request); }
+  };
 
-    const savedInformation = {
-      ...profileDraft,
-      fullName: profileDraft.fullName.trim(),
-      email: profileDraft.email.trim(),
-      dateOfBirth: profileDraft.dateOfBirth.trim(),
-    };
-    updateHealthProfile((current) => ({ ...current, personalInformation: savedInformation }));
-    setProfileDraft(savedInformation);
-    setProfileSaved(true);
+  const refreshDemographics = async () => {
+    const request = beginOperation();
+    if (!request) return;
+    try {
+      const latest = await loadDemographics(request);
+      if (isProfileRequestCurrent(request)) {
+        // Do not overwrite the patient's unsaved edits when resolving a stale version.
+        setDemographics(latest);
+        setSaveError(null);
+        setRefreshed(true);
+      }
+    } catch (failure) {
+      if (isProfileRequestCurrent(request)) setSaveError(profileErrorMessage(failure));
+    } finally { finishOperation(request); }
   };
 
   const handleProfileCancel = () => {
+    if (savingRef.current) return;
     cancelNativeDatePickerDraft();
     setProfileDraft(profile);
     setProfileErrors({});
     setHasSubmittedProfile(false);
     setProfileSaved(false);
+    setSaveError(null);
+    setRefreshed(false);
   };
 
   const handleLogout = () => {
@@ -521,7 +340,11 @@ function HealthProfileForm() {
         }
         style={styles.keyboardAvoidingView}
       >
-        <TouchableWithoutFeedback onPress={() => Keyboard.dismiss()} accessible={false}>
+        <TouchableWithoutFeedback
+  onPress={() => Keyboard.dismiss()}
+  accessible={false}
+  disabled={Platform.OS === 'web'}
+>
           <ScrollView
             contentContainerStyle={styles.scrollContent}
             keyboardDismissMode={
@@ -532,7 +355,7 @@ function HealthProfileForm() {
             <View style={styles.container}>
               <ScreenHeader
                 title="Sağlık Profili"
-                subtitle="Kişisel bilgilerinizi, kronik rahatsızlıklarınızı ve alerjilerinizi görüntüleyin."
+                subtitle="Kişisel bilgilerinizi, rahatsızlıklarınızı, alerjilerinizi ve ilaçlarınızı yönetin."
               />
 
               <View style={styles.sectionCard}>
@@ -550,10 +373,10 @@ function HealthProfileForm() {
                     <Text style={styles.fieldLabel}>Ad Soyad</Text>
                     <TextInput
                       accessibilityLabel="Ad Soyad"
-                      onChangeText={(value) => updateProfile('fullName', value)}
+                      editable={false}
                       placeholderTextColor={Colors.textMuted}
                       style={[styles.input, profileErrors.fullName && styles.inputError]}
-                      value={profileDraft.fullName}
+                      value={patient.fullName}
                     />
                     {profileErrors.fullName && (
                       <Text accessibilityRole="alert" style={styles.errorText}>
@@ -567,10 +390,10 @@ function HealthProfileForm() {
                       accessibilityLabel="E-posta"
                       autoCapitalize="none"
                       keyboardType="email-address"
-                      onChangeText={(value) => updateProfile('email', value)}
+                      editable={false}
                       placeholderTextColor={Colors.textMuted}
                       style={[styles.input, profileErrors.email && styles.inputError]}
-                      value={profileDraft.email}
+                      value={patient.email || 'Belirtilmedi'}
                     />
                     {profileErrors.email && (
                       <Text accessibilityRole="alert" style={styles.errorText}>
@@ -578,6 +401,9 @@ function HealthProfileForm() {
                       </Text>
                     )}
                   </View>
+                  <Text style={[styles.helperText, { width: '100%' }]}>
+  Ad soyad ve e-posta hesabınıza bağlıdır ve burada değiştirilemez.
+</Text>
                   <View style={styles.fieldGroup}>
                     <Text style={styles.fieldLabel}>TCKN Kayıt Durumu</Text>
                     <View style={[styles.input, styles.datePickerButton]}>
@@ -598,6 +424,7 @@ function HealthProfileForm() {
                     {Platform.OS === 'web' && (
                       <TextInput
                         accessibilityLabel="Doğum Tarihi"
+                        editable={!saving}
                         keyboardType="numbers-and-punctuation"
                         onChangeText={(input) => {
                           const formatted = formatDateOfBirthInput(
@@ -704,7 +531,13 @@ function HealthProfileForm() {
                         {profileErrors.dateOfBirth}
                       </Text>
                     )}
-                    {age !== null && <Text style={styles.calculatedAgeText}>Yaş: {age}</Text>}
+                    <Text style={styles.calculatedAgeText}>Yaş: {age ?? 'Belirtilmedi'}</Text>
+                    {!!profileDraft.dateOfBirth && (
+                      <Pressable accessibilityRole="button" disabled={saving}
+                        onPress={() => updateProfile('dateOfBirth', '')} style={styles.secondaryButton}>
+                        <Text style={styles.secondaryButtonText}>Doğum tarihini temizle</Text>
+                      </Pressable>
+                    )}
                   </View>
                 </View>
                 <View
@@ -722,6 +555,7 @@ function HealthProfileForm() {
                     <RadioGroup
                       label="Cinsiyet"
                       options={SEX_OPTIONS}
+                      disabled={saving}
                       selectedId={profileDraft.sexId}
                       onSelect={(value) => updateProfile('sexId', value)}
                     />
@@ -742,6 +576,7 @@ function HealthProfileForm() {
                         <RadioGroup
                           label="Gebelik Durumu"
                           options={STATUS_OPTIONS}
+                          disabled={saving}
                           selectedId={profileDraft.pregnancyStatusId}
                           onSelect={(value) => updateProfile('pregnancyStatusId', value)}
                         />
@@ -760,6 +595,7 @@ function HealthProfileForm() {
                         <RadioGroup
                           label="Emzirme Durumu"
                           options={STATUS_OPTIONS}
+                          disabled={saving}
                           selectedId={profileDraft.breastfeedingStatusId}
                           onSelect={(value) => updateProfile('breastfeedingStatusId', value)}
                         />
@@ -786,14 +622,28 @@ function HealthProfileForm() {
                     </>
                   )}
                 </View>
-                <Text style={styles.helperText}>
-                  Sağlık profilinizde yaptığınız değişiklikler geçicidir ve sunucuya kaydedilmez.
-                  Oturumunuz sona erdiğinde bu bilgiler silinir.
-                </Text>
-                <Text style={styles.helperText}>Yaş, doğum tarihinden otomatik hesaplanır.</Text>
+                <Text style={styles.helperText}>Yaş, doğum tarihinden otomatik hesaplanır. Belirtilmedi seçeneği bilgi kaydı olmadığını ifade eder.</Text>
+                {refreshed && (
+                  <Text style={styles.helperText}>
+                    Güncel sunucu bilgileri alındı. Taslağınız korunuyor; kaydetmeden önce karşılaştırın.
+                    {'\n'}Kayıtlı tarih: {profile.dateOfBirth || 'Belirtilmedi'}
+                    {'\n'}Cinsiyet: {SEX_OPTIONS.find((option) => option.id === profile.sexId)?.label}
+                    {'\n'}Gebelik: {STATUS_OPTIONS.find((option) => option.id === profile.pregnancyStatusId)?.label}
+                    {'\n'}Emzirme: {STATUS_OPTIONS.find((option) => option.id === profile.breastfeedingStatusId)?.label}
+                  </Text>
+                )}
+                {saveError && (
+                  <>
+                    <Text accessibilityRole="alert" style={styles.errorText}>{saveError}</Text>
+                    <Pressable accessibilityRole="button" disabled={saving}
+                      onPress={() => void refreshDemographics()} style={styles.secondaryButton}>
+                      <Text style={styles.secondaryButtonText}>Güncel bilgiyi getir (taslağı koru)</Text>
+                    </Pressable>
+                  </>
+                )}
                 {profileSaved && (
                   <Text accessibilityLiveRegion="polite" style={styles.successText}>
-                    Bilgiler bu oturum için kaydedildi.
+                    Bilgiler kaydedildi.
                   </Text>
                 )}
                 <View style={styles.profileActions}>
@@ -801,6 +651,7 @@ function HealthProfileForm() {
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Değişiklikleri iptal et"
+                      disabled={saving}
                       onPress={handleProfileCancel}
                       style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
                     >
@@ -810,37 +661,21 @@ function HealthProfileForm() {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Kişisel bilgileri kaydet"
-                    onPress={handleProfileSave}
-                    style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
+                    disabled={saving || !profileHasChanges}
+                    onPress={() => void handleProfileSave()}
+                    style={({ pressed }) => [styles.primaryButton, (saving || !profileHasChanges) && styles.pressed, pressed && styles.pressed]}
                   >
-                    <Text style={styles.primaryButtonText}>Kaydet</Text>
+                    <Text style={styles.primaryButtonText}>{saving ? 'Kaydediliyor…' : 'Kaydet'}</Text>
                   </Pressable>
                 </View>
               </View>
 
+              <ProfileListSection section="conditions" initialList={initialProfile.lists.conditions} generation={generation} />
               <View style={[styles.recordsRow, isDesktop && styles.recordsRowDesktop]}>
-                <HealthRecordsSection
-                  kind="condition"
-                  title="Kronik Rahatsızlıklar"
-                  icon="pulse-outline"
-                  records={healthProfile.conditions}
-                  emptyMessage="Henüz kronik rahatsızlık eklenmemiş."
-                  onAction={openRecordEditor}
-                />
-                <HealthRecordsSection
-                  kind="allergy"
-                  title="Alerjiler"
-                  icon="warning-outline"
-                  records={healthProfile.allergies}
-                  emptyMessage="Henüz alerji eklenmemiş."
-                  onAction={openRecordEditor}
-                />
+                <ProfileListSection section="allergies/active" initialList={initialProfile.lists['allergies/active']} generation={generation} />
+                <ProfileListSection section="allergies/excipient" initialList={initialProfile.lists['allergies/excipient']} generation={generation} />
               </View>
-
-              <Text style={styles.disclaimer}>
-                Bu bilgiler yalnızca geçerli oturum süresince bellekte tutulur ve sunucuya
-                gönderilmez.
-              </Text>
+              <ProfileListSection section="medications" initialList={initialProfile.lists.medications} generation={generation} />
 
               {!isDesktop && (
                 <Pressable
@@ -858,14 +693,6 @@ function HealthProfileForm() {
         </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
 
-      <RecordEditorModal
-        editor={editor}
-        onClose={() => setEditor(null)}
-        onSelect={handleEditorSelect}
-        onSave={handleEditorSave}
-        onDelete={handleEditorDelete}
-      />
-
       {Platform.OS === 'ios' && (
         <Modal
           animationType="fade"
@@ -882,8 +709,16 @@ function HealthProfileForm() {
                 accentColor={Colors.primary}
                 display="spinner"
                 locale="tr_TR"
-                maximumDate={new Date()}
-                minimumDate={new Date(1900, 0, 1)}
+                timeZoneName="UTC"
+               maximumDate={
+  new Date(Date.UTC(
+    new Date().getFullYear(),
+    new Date().getMonth(),
+    new Date().getDate(),
+    23, 59, 59
+  ))
+}
+minimumDate={new Date(Date.UTC(1900, 0, 1))}
                 mode="date"
                 onValueChange={(_event, date) => setDatePickerDraft(date)}
                 style={styles.iosDatePicker}
@@ -939,7 +774,6 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   sectionCard: {
-    flex: 1,
     backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.border,
@@ -1128,99 +962,12 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     gap: 10,
   },
-  addButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-    backgroundColor: Colors.primarySoft,
-  },
-  addButtonText: {
-    fontSize: FontSizes.sm,
-    fontWeight: '600',
-    color: Colors.primary,
-  },
-  recordList: {
-    gap: 8,
-  },
-  recordRow: {
-    minHeight: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: 12,
-    paddingLeft: 12,
-    paddingRight: 6,
-    gap: 8,
-  },
-  recordNameGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  recordDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: Colors.primary,
-  },
-  recordName: {
-    flexShrink: 1,
-    fontSize: FontSizes.sm,
-    fontWeight: '500',
-    color: Colors.text,
-  },
-  recordTextGroup: {
-    flex: 1,
-    gap: 2,
-  },
-  recordCategory: {
-    fontSize: FontSizes.xs,
-    color: Colors.textSecondary,
-  },
-  recordActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  iconButton: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 10,
-  },
-  emptyState: {
-    minHeight: 88,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderStyle: 'dashed',
-    borderRadius: 12,
-    padding: 16,
-  },
-  emptyStateText: {
-    fontSize: FontSizes.sm,
-    color: Colors.textSecondary,
-    textAlign: 'center',
-  },
   recordsRow: {
     gap: 16,
   },
   recordsRowDesktop: {
     flexDirection: 'row',
     alignItems: 'stretch',
-  },
-  disclaimer: {
-    fontSize: FontSizes.xs,
-    color: Colors.textSecondary,
-    lineHeight: 18,
   },
   primaryButton: {
     minHeight: 44,
@@ -1234,17 +981,6 @@ const styles = StyleSheet.create({
     fontSize: FontSizes.sm,
     fontWeight: '600',
     color: Colors.white,
-  },
-  buttonDisabled: {
-    opacity: 0.55,
-  },
-  removeButton: {
-    backgroundColor: Colors.dangerSoft,
-  },
-  removeButtonText: {
-    fontSize: FontSizes.sm,
-    fontWeight: '600',
-    color: Colors.danger,
   },
   errorText: {
     fontSize: FontSizes.sm,
@@ -1270,13 +1006,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: Colors.textSecondary,
   },
-  modalBackdrop: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(15, 23, 42, 0.4)',
-    padding: 16,
-  },
   modalCard: {
     width: '100%',
     maxWidth: 480,
@@ -1286,13 +1015,6 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 20,
     gap: 16,
-  },
-  modalContent: {
-    flexShrink: 1,
-  },
-  modalContentContainer: {
-    gap: 16,
-    paddingVertical: 2,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -1305,20 +1027,6 @@ const styles = StyleSheet.create({
     fontSize: FontSizes.lg,
     fontWeight: '600',
     color: Colors.text,
-  },
-  modalDescription: {
-    fontSize: FontSizes.sm,
-    color: Colors.textSecondary,
-    lineHeight: 20,
-  },
-  allergyOptionGroups: {
-    gap: 12,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'flex-end',
-    gap: 10,
   },
   logoutButton: {
     flexDirection: 'row',

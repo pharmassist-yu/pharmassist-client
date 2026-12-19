@@ -32,6 +32,7 @@ export interface MedicationSearchParams {
   filter?: MedicationSearchFilter;
   sortBy?: MedicationSortOption;
   signal?: AbortSignal;
+  sessionGeneration?: number;
 }
 
 export interface MedicationSearchResult {
@@ -410,6 +411,7 @@ export async function searchMedications({
   filter = 'name',
   sortBy = 'relevance',
   signal,
+  sessionGeneration,
 }: MedicationSearchParams): Promise<MedicationSearchResult> {
   const validation = validateMedicationSearchQuery(query);
   if (!validation.valid) {
@@ -427,6 +429,7 @@ export async function searchMedications({
       method: 'GET',
       timeoutMs: MEDICATION_SEARCH_TIMEOUT_MS,
       signal,
+      sessionGeneration,
     });
 
     if (signal?.aborted) {
