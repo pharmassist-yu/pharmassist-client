@@ -208,6 +208,19 @@ export function AppShell({ children }: AppShellProps) {
     <View style={styles.mobileContainer}>
       <View style={[styles.mobileTopBar, { paddingTop: Math.max(insets.top, 12) }]}>
         <Text style={styles.brand}>PharmAssist</Text>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Çıkış Yap"
+          onPress={handleLogout}
+          style={({ pressed }) => [
+            styles.mobileLogoutButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Ionicons name="log-out-outline" size={20} color={Colors.danger} />
+          <Text style={styles.logoutText}>Çıkış Yap</Text>
+        </Pressable>
       </View>
 
       <View style={styles.content}>{children}</View>
@@ -311,11 +324,23 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.background,
   },
   mobileTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     backgroundColor: Colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: Colors.border,
     paddingHorizontal: 12,
     paddingBottom: 12,
+  },
+  mobileLogoutButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 8,
+    borderRadius: 10,
   },
   content: {
     flex: 1,
