@@ -251,6 +251,18 @@ export async function apiRequest<T = unknown>(
   }, timeoutMs);
 
   try {
+    const assertDispatchCurrent = () => {
+      if (controller.signal.aborted) {
+        throw new Error('Request aborted.');
+      }
+      if (!isSessionGenerationCurrent(requestGeneration)) {
+        throw new ApiError('Request belongs to a cancelled or superseded session.', {
+          code: 'CONFIG_ERROR',
+          userMessage: 'İşlem iptal edildi.',
+        });
+      }
+    };
+    assertDispatchCurrent();
     const requestHeaders: Record<string, string> = {
       Accept: 'application/json, text/plain',
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
@@ -272,6 +284,7 @@ export async function apiRequest<T = unknown>(
       }
     }
 
+    assertDispatchCurrent();
     const response = await fetch(url, {
       method,
       headers: requestHeaders,
@@ -288,6 +301,7 @@ export async function apiRequest<T = unknown>(
         response.status === 403 &&
         csrf &&
         retryCsrf &&
+        !controller.signal.aborted &&
         getBackendErrorCode(parsedData) === 'CSRF_INVALID' &&
         isSessionGenerationCurrent(requestGeneration)
       ) {

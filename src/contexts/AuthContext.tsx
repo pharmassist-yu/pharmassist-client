@@ -1,6 +1,5 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
-import { createEmptyHealthProfile, type HealthProfile } from '@/types/healthProfile';
 import {
   ApiError,
   acquireCsrf,
@@ -40,8 +39,6 @@ interface AuthContextValue {
   reportActivity: () => void;
   clearAuthFeedback: () => void;
   updateTcknRegistered: (registered: boolean) => void;
-  healthProfile: HealthProfile | null;
-  updateHealthProfile: (update: (current: HealthProfile) => HealthProfile) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -63,7 +60,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [status, setStatus] = useState<'initializing' | 'authenticated' | 'unauthenticated'>('initializing');
   const [authFeedback, setAuthFeedback] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState(0);
-  const [healthProfile, setHealthProfile] = useState<HealthProfile | null>(null);
+  const currentPatientId = useRef<string | null>(null);
   const lastActivityAt = useRef(0);
   const pendingLogoutRef = useRef(false);
 
@@ -71,7 +68,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     advanceSessionGeneration();
     setSession(null);
     setStatus('unauthenticated');
-    setHealthProfile(null);
+    currentPatientId.current = null;
     setSessionId((current) => current + 1);
     lastActivityAt.current = 0;
     setAuthFeedback(feedback ?? null);
@@ -128,17 +125,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
       if (!isSessionGenerationCurrent(restoreGeneration)) {
         return;
       }
-      setSession((current) => {
-        if (
-          current &&
-          current.patient.userId !== patient.userId
-        ) {
-          setSessionId((id) => id + 1);
-          return { patient };
-        }
-        return { patient };
-      });
-      setHealthProfile(createEmptyHealthProfile());
+      if (currentPatientId.current !== patient.userId) {
+        if (currentPatientId.current !== null) advanceSessionGeneration();
+        currentPatientId.current = patient.userId;
+        setSessionId((id) => id + 1);
+      }
+      setSession({ patient });
       setStatus('authenticated');
       setAuthFeedback(null);
     } catch (error) {
@@ -193,13 +185,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
               if (!isSessionGenerationCurrent(resumeGeneration)) {
                 return;
               }
-              setSession((current) => {
-                if (current && current.patient.userId !== patient.userId) {
-                  setHealthProfile(createEmptyHealthProfile());
-                  setSessionId((id) => id + 1);
-                }
-                return { patient };
-              });
+              if (currentPatientId.current !== patient.userId) {
+                advanceSessionGeneration();
+                currentPatientId.current = patient.userId;
+                setSessionId((id) => id + 1);
+              }
+              setSession({ patient });
             })
             .catch((error) => {
               if (!isSessionGenerationCurrent(resumeGeneration)) {
@@ -239,13 +230,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   const signIn = useCallback((patient: AuthenticatedPatient) => {
     advanceSessionGeneration();
-    setHealthProfile(createEmptyHealthProfile());
-    setSession((current) => {
-      if (!current || current.patient.userId !== patient.userId) {
-        setSessionId((id) => id + 1);
-      }
-      return { patient };
-    });
+    currentPatientId.current = patient.userId;
+    setSessionId((id) => id + 1);
+    setSession({ patient });
     setStatus('authenticated');
     setAuthFeedback(null);
     lastActivityAt.current = 0;
@@ -318,13 +305,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
       reportActivity,
       clearAuthFeedback: () => setAuthFeedback(null),
       updateTcknRegistered,
-      healthProfile,
-      updateHealthProfile: (update) =>
-        setHealthProfile((current) => (current ? update(current) : current)),
     }),
     [
       authFeedback,
-      healthProfile,
       reportActivity,
       restoreSession,
       session,
