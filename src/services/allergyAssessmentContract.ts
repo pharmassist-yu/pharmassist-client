@@ -878,6 +878,36 @@ export function parseAllergyAssessmentResponse(
         fail('COMPLETE response without warnings must include noMatch.');
       }
       noMatch = parseNoMatch(payload.noMatch);
+
+      if (checkedScope.allergyListStatus === 'NOT_RECORDED') {
+        fail(
+          'COMPLETE no-match response cannot have checkedScope.allergyListStatus = NOT_RECORDED.',
+        );
+      }
+      if (checkedScope.checkedComponents.length === 0) {
+        fail('COMPLETE no-match response must include at least one checked component.');
+      }
+      if (
+        checkedScope.allergyListStatus === 'PRESENT' &&
+        checkedScope.checkedAllergyIngredientIds.length === 0
+      ) {
+        fail(
+          'COMPLETE no-match response with allergyListStatus = PRESENT must include at least one checkedAllergyIngredientId.',
+        );
+      }
+      if (noMatch.basis === 'NO_MATCHING_INGREDIENT') {
+        const checkedComponentIds = new Set(
+          checkedScope.checkedComponents.map((component) => component.ingredientId),
+        );
+        const overlappingIngredientId = checkedScope.checkedAllergyIngredientIds.find((id) =>
+          checkedComponentIds.has(id),
+        );
+        if (overlappingIngredientId !== undefined) {
+          fail(
+            `Contradictory NO_MATCHING_INGREDIENT response: allergy ingredient "${overlappingIngredientId}" overlaps with checkedComponents.`,
+          );
+        }
+      }
     } else if (!isAbsent(payload.noMatch)) {
       fail('COMPLETE response with warnings must have noMatch = null.');
     }
