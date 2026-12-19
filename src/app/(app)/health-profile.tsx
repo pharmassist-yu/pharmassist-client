@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { Redirect, router } from 'expo-router';
+import { Redirect } from 'expo-router';
 import { DateTimePicker } from '@expo/ui/community/datetime-picker';
 import {
   ActivityIndicator,
@@ -118,8 +118,6 @@ export default function HealthProfileScreen() {
 }
 
 function ProfileLoader({ patient }: { patient: AuthenticatedPatient }) {
-  const { signOut } = useAuth();
-  const isDesktop = useIsDesktop();
   const [generation] = useState(getSessionGeneration);
   const [snapshot, setSnapshot] = useState<ProfileSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -159,15 +157,6 @@ function ProfileLoader({ patient }: { patient: AuthenticatedPatient }) {
             </>
           )}
         </View>
-        {!isDesktop && (
-          <Pressable accessibilityRole="button" onPress={() => {
-            void signOut();
-            router.replace('/welcome');
-          }} style={styles.logoutButton}>
-            <Ionicons name="log-out-outline" size={20} color={Colors.danger} />
-            <Text style={styles.logoutButtonText}>Çıkış Yap</Text>
-          </Pressable>
-        )}
       </View>
     </ScrollView>
   );
@@ -178,7 +167,7 @@ function HealthProfileForm({ initialProfile, patient, generation }: {
   patient: AuthenticatedPatient;
   generation: number;
 }) {
-  const { signOut, reportActivity, tcknRegistered } = useAuth();
+  const { reportActivity, tcknRegistered } = useAuth();
   const isDesktop = useIsDesktop();
   const [demographics, setDemographics] = useState(initialProfile.demographics);
   const [profileDraft, setProfileDraft] = useState<PersonalHealthInformation>(
@@ -325,11 +314,6 @@ setDatePickerDraft(
     setProfileSaved(false);
     setSaveError(null);
     setRefreshed(false);
-  };
-
-  const handleLogout = () => {
-    void signOut();
-    router.replace('/welcome');
   };
 
   return (
@@ -676,18 +660,6 @@ setDatePickerDraft(
                 <ProfileListSection section="allergies/excipient" initialList={initialProfile.lists['allergies/excipient']} generation={generation} />
               </View>
               <ProfileListSection section="medications" initialList={initialProfile.lists.medications} generation={generation} />
-
-              {!isDesktop && (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Çıkış Yap"
-                  onPress={handleLogout}
-                  style={({ pressed }) => [styles.logoutButton, pressed && styles.pressed]}
-                >
-                  <Ionicons name="log-out-outline" size={20} color={Colors.danger} />
-                  <Text style={styles.logoutButtonText}>Çıkış Yap</Text>
-                </Pressable>
-              )}
             </View>
           </ScrollView>
         </TouchableWithoutFeedback>
@@ -1027,20 +999,6 @@ const styles = StyleSheet.create({
     fontSize: FontSizes.lg,
     fontWeight: '600',
     color: Colors.text,
-  },
-  logoutButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: Colors.dangerSoft,
-    paddingVertical: 14,
-    borderRadius: 12,
-  },
-  logoutButtonText: {
-    fontSize: FontSizes.md,
-    fontWeight: '600',
-    color: Colors.danger,
   },
   pressed: {
     opacity: 0.75,
