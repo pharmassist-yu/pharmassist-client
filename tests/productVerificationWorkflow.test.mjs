@@ -1755,3 +1755,147 @@ test('25. rejects contradictory NO_MATCHING_INGREDIENT when checkedAllergyIngred
     globalThis.fetch = originalFetch;
   }
 });
+
+// 26. Fail-closed regression: NONE_REPORTED with allergyListStatus === 'PRESENT' and overlapping ingredientId must error.
+test('26. rejects contradictory NONE_REPORTED when allergyListStatus is PRESENT and checkedAllergyIngredientIds overlaps checkedComponents', async () => {
+  const originalFetch = globalThis.fetch;
+
+  const payload = createWireResponse({
+    checkedScope: {
+      ...createWireResponse().checkedScope,
+      allergyListStatus: 'PRESENT',
+      checkedAllergyIngredientIds: ['8'],
+      checkedComponents: [
+        {
+          ingredientId: '8',
+          name: 'Parasetamol',
+          verification: 'VERIFIED',
+          sourceId: '31',
+        },
+      ],
+    },
+    noMatch: {
+      basis: 'NONE_REPORTED',
+      message: 'Alerji bildirilmedi.',
+    },
+  });
+
+  try {
+    assert.throws(
+      () => parseAllergyAssessmentResponse(payload, '42'),
+      AllergyAssessmentContractError,
+    );
+
+    globalThis.fetch = async () => createMockJsonResponse(200, payload);
+    const controller = createProductVerificationController({
+      initialAccount: ACCOUNT_A,
+      requestAssessment: requestLimitedAllergyAssessment,
+    });
+    controller.selectProduct('42');
+    await controller.confirm();
+
+    const state = controller.getState();
+    assert.equal(state.phase, 'error');
+    assert.equal(state.error?.code, 'INVALID_RESPONSE');
+    assert.equal(state.result, null);
+    assert.equal(controller.getBoundResult(ACCOUNT_A, '42'), null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+// 27. Fail-closed regression: NONE_REPORTED with allergyListStatus === 'NONE_REPORTED' but non-empty checkedAllergyIngredientIds must error.
+test('27. rejects contradictory NONE_REPORTED when checkedAllergyIngredientIds is non-empty despite allergyListStatus NONE_REPORTED', async () => {
+  const originalFetch = globalThis.fetch;
+
+  const payload = createWireResponse({
+    checkedScope: {
+      ...createWireResponse().checkedScope,
+      allergyListStatus: 'NONE_REPORTED',
+      checkedAllergyIngredientIds: ['9'],
+      checkedComponents: [
+        {
+          ingredientId: '8',
+          name: 'Parasetamol',
+          verification: 'VERIFIED',
+          sourceId: '31',
+        },
+      ],
+    },
+    noMatch: {
+      basis: 'NONE_REPORTED',
+      message: 'Alerji bildirilmedi.',
+    },
+  });
+
+  try {
+    assert.throws(
+      () => parseAllergyAssessmentResponse(payload, '42'),
+      AllergyAssessmentContractError,
+    );
+
+    globalThis.fetch = async () => createMockJsonResponse(200, payload);
+    const controller = createProductVerificationController({
+      initialAccount: ACCOUNT_A,
+      requestAssessment: requestLimitedAllergyAssessment,
+    });
+    controller.selectProduct('42');
+    await controller.confirm();
+
+    const state = controller.getState();
+    assert.equal(state.phase, 'error');
+    assert.equal(state.error?.code, 'INVALID_RESPONSE');
+    assert.equal(state.result, null);
+    assert.equal(controller.getBoundResult(ACCOUNT_A, '42'), null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+// 28. Fail-closed regression: NO_MATCHING_INGREDIENT with allergyListStatus === 'NONE_REPORTED' must error.
+test('28. rejects contradictory NO_MATCHING_INGREDIENT when checkedScope.allergyListStatus is NONE_REPORTED', async () => {
+  const originalFetch = globalThis.fetch;
+
+  const payload = createWireResponse({
+    checkedScope: {
+      ...createWireResponse().checkedScope,
+      allergyListStatus: 'NONE_REPORTED',
+      checkedAllergyIngredientIds: [],
+      checkedComponents: [
+        {
+          ingredientId: '8',
+          name: 'Parasetamol',
+          verification: 'VERIFIED',
+          sourceId: '31',
+        },
+      ],
+    },
+    noMatch: {
+      basis: 'NO_MATCHING_INGREDIENT',
+      message: 'Eşleşme bulunmadı.',
+    },
+  });
+
+  try {
+    assert.throws(
+      () => parseAllergyAssessmentResponse(payload, '42'),
+      AllergyAssessmentContractError,
+    );
+
+    globalThis.fetch = async () => createMockJsonResponse(200, payload);
+    const controller = createProductVerificationController({
+      initialAccount: ACCOUNT_A,
+      requestAssessment: requestLimitedAllergyAssessment,
+    });
+    controller.selectProduct('42');
+    await controller.confirm();
+
+    const state = controller.getState();
+    assert.equal(state.phase, 'error');
+    assert.equal(state.error?.code, 'INVALID_RESPONSE');
+    assert.equal(state.result, null);
+    assert.equal(controller.getBoundResult(ACCOUNT_A, '42'), null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

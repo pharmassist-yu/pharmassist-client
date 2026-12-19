@@ -887,24 +887,39 @@ export function parseAllergyAssessmentResponse(
       if (checkedScope.checkedComponents.length === 0) {
         fail('COMPLETE no-match response must include at least one checked component.');
       }
-      if (
-        checkedScope.allergyListStatus === 'PRESENT' &&
-        checkedScope.checkedAllergyIngredientIds.length === 0
-      ) {
+
+      const checkedComponentIds = new Set(
+        checkedScope.checkedComponents.map((component) => component.ingredientId),
+      );
+      const overlappingIngredientId = checkedScope.checkedAllergyIngredientIds.find((id) =>
+        checkedComponentIds.has(id),
+      );
+      if (overlappingIngredientId !== undefined) {
         fail(
-          'COMPLETE no-match response with allergyListStatus = PRESENT must include at least one checkedAllergyIngredientId.',
+          `Contradictory ${noMatch.basis} response: allergy ingredient "${overlappingIngredientId}" overlaps with checkedComponents.`,
         );
       }
-      if (noMatch.basis === 'NO_MATCHING_INGREDIENT') {
-        const checkedComponentIds = new Set(
-          checkedScope.checkedComponents.map((component) => component.ingredientId),
-        );
-        const overlappingIngredientId = checkedScope.checkedAllergyIngredientIds.find((id) =>
-          checkedComponentIds.has(id),
-        );
-        if (overlappingIngredientId !== undefined) {
+
+      if (noMatch.basis === 'NONE_REPORTED') {
+        if (checkedScope.allergyListStatus !== 'NONE_REPORTED') {
           fail(
-            `Contradictory NO_MATCHING_INGREDIENT response: allergy ingredient "${overlappingIngredientId}" overlaps with checkedComponents.`,
+            `Contradictory NONE_REPORTED response: checkedScope.allergyListStatus must be NONE_REPORTED, received "${checkedScope.allergyListStatus}".`,
+          );
+        }
+        if (checkedScope.checkedAllergyIngredientIds.length > 0) {
+          fail(
+            'Contradictory NONE_REPORTED response: checkedScope.checkedAllergyIngredientIds must be empty.',
+          );
+        }
+      } else {
+        if (checkedScope.allergyListStatus !== 'PRESENT') {
+          fail(
+            `Contradictory NO_MATCHING_INGREDIENT response: checkedScope.allergyListStatus must be PRESENT, received "${checkedScope.allergyListStatus}".`,
+          );
+        }
+        if (checkedScope.checkedAllergyIngredientIds.length === 0) {
+          fail(
+            'COMPLETE no-match response with allergyListStatus = PRESENT must include at least one checkedAllergyIngredientId.',
           );
         }
       }
