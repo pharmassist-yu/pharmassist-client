@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors } from '@/constants/colors';
 import { useAuth } from '@/contexts/AuthContext';
 import { FontSizes } from '@/constants/typography';
+import { getProfileNavigationRoute } from '@/services/tcknRegistrationValidation';
 
 export const DESKTOP_BREAKPOINT = 768;
 export const COMPACT_SIDEBAR_BREAKPOINT = 900;
@@ -29,13 +30,6 @@ export function useIsDesktop(): boolean {
     () => false,
   );
   return isHydrated && width >= DESKTOP_BREAKPOINT;
-}
-
-export function resetTo(href: Href) {
-  if (router.canDismiss()) {
-    router.dismissAll();
-  }
-  router.replace(href);
 }
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
@@ -89,7 +83,7 @@ interface AppShellProps {
 }
 
 export function AppShell({ children }: AppShellProps) {
-  const { signOut, reportActivity } = useAuth();
+  const { signOut, reportActivity, tcknRegistered } = useAuth();
   const isDesktop = useIsDesktop();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -100,10 +94,11 @@ export function AppShell({ children }: AppShellProps) {
 
   const handleNavigate = (href: Href) => {
     reportActivity();
-    if (pathname === href) {
+    const target = href === '/health-profile' ? getProfileNavigationRoute(tcknRegistered) : href;
+    if (pathname === target) {
       return;
     }
-    resetTo(href);
+    router.replace(target);
   };
 
   const handleLogout = () => {
@@ -112,7 +107,8 @@ export function AppShell({ children }: AppShellProps) {
   };
 
   if (isDesktop) {
-    const isAccountActive = pathname === SIDEBAR_ACCOUNT_ITEM.href;
+    const isAccountActive =
+      pathname === SIDEBAR_ACCOUNT_ITEM.href || pathname === '/tckn-registration';
 
     return (
       <View style={styles.desktopContainer}>
@@ -220,8 +216,8 @@ export function AppShell({ children }: AppShellProps) {
         {BOTTOM_NAV_ITEMS.map((item) => {
           const isActive =
             item.href === '/health-profile'
-              ? pathname === '/health-profile'
-              : pathname !== '/health-profile';
+              ? pathname === '/health-profile' || pathname === '/tckn-registration'
+              : pathname !== '/health-profile' && pathname !== '/tckn-registration';
 
           return (
             <Pressable

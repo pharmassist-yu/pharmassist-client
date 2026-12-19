@@ -1,6 +1,6 @@
 import { type ComponentProps, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { DateTimePicker } from '@expo/ui/community/datetime-picker';
 import {
   Keyboard,
@@ -337,40 +337,18 @@ function RecordEditorModal({
 }
 
 export default function HealthProfileScreen() {
-  const { healthProfile, isAuthenticated, sessionId, signOut, tcknRegistered } = useAuth();
+  const { healthProfile, isAuthenticated, sessionId, tcknRegistered } = useAuth();
   if (!isAuthenticated || !healthProfile) {
     return null;
   }
   if (!tcknRegistered) {
-    return (
-      <View style={styles.tcknRestrictedContainer}>
-        <Text style={styles.tcknRestrictedTitle}>TCKN doğrulaması gerekli</Text>
-        <Text style={styles.tcknRestrictedText}>
-          Sağlık profiline erişebilmek için önce TCKN kaydınızı tamamlamanız gerekir.
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Çıkış Yap"
-          onPress={() => {
-            void signOut();
-            router.replace('/welcome');
-          }}
-          style={({ pressed }) => [
-            styles.tcknRestrictedLogoutButton,
-            pressed && styles.pressed,
-          ]}
-        >
-          <Ionicons name="log-out-outline" size={18} color={Colors.danger} />
-          <Text style={styles.tcknRestrictedLogoutText}>Çıkış Yap</Text>
-        </Pressable>
-      </View>
-    );
+    return <Redirect href="/tckn-registration" />;
   }
   return <HealthProfileForm key={sessionId} />;
 }
 
 function HealthProfileForm() {
-  const { signOut, healthProfile, updateHealthProfile, reportActivity } = useAuth();
+  const { signOut, healthProfile, updateHealthProfile, reportActivity, tcknRegistered } = useAuth();
   const isDesktop = useIsDesktop();
   const [profileDraft, setProfileDraft] = useState<PersonalHealthInformation>(
     () => healthProfile?.personalInformation ?? EMPTY_PERSONAL_INFORMATION,
@@ -599,6 +577,21 @@ function HealthProfileForm() {
                         {profileErrors.email}
                       </Text>
                     )}
+                  </View>
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.fieldLabel}>TCKN Kayıt Durumu</Text>
+                    <View style={[styles.input, styles.datePickerButton]}>
+                      <Text style={styles.datePickerText}>
+                        {tcknRegistered ? 'Kayıtlı' : 'Kayıtlı değil'}
+                      </Text>
+                      {tcknRegistered && (
+                        <Ionicons
+                          name="checkmark-circle-outline"
+                          size={20}
+                          color={Colors.primary}
+                        />
+                      )}
+                    </View>
                   </View>
                   <View style={styles.fieldGroup}>
                     <Text style={styles.fieldLabel}>Doğum Tarihi</Text>
@@ -932,42 +925,6 @@ function HealthProfileForm() {
 }
 
 const styles = StyleSheet.create({
-  tcknRestrictedContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  tcknRestrictedTitle: {
-    marginBottom: 8,
-    fontSize: FontSizes.lg,
-    fontWeight: '700',
-    color: Colors.text,
-    textAlign: 'center',
-  },
-  tcknRestrictedText: {
-    maxWidth: 440,
-    fontSize: FontSizes.md,
-    color: Colors.textSecondary,
-    lineHeight: 22,
-    textAlign: 'center',
-  },
-  tcknRestrictedLogoutButton: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    borderRadius: 10,
-    backgroundColor: Colors.dangerSoft,
-    paddingHorizontal: 16,
-    marginTop: 16,
-  },
-  tcknRestrictedLogoutText: {
-    color: Colors.danger,
-    fontSize: FontSizes.sm,
-    fontWeight: '600',
-  },
   keyboardAvoidingView: {
     flex: 1,
   },

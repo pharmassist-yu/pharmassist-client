@@ -147,3 +147,10 @@ SecureStore and `X-Auth-Token`. Web sessions use the backend HttpOnly session co
 same-origin HTTPS or same-site subdomains, credentialed requests, and the `X-CSRF-TOKEN` header.
 No authentication credential is stored in localStorage or sessionStorage.
 
+Patients whose server-provided `tcknRegistered` status is false are routed to TCKN registration
+before opening Health Profile. The client submits the identifier to `PUT /api/v1/profile/tckn`
+using the authenticated session and the existing CSRF protection for web. The raw value is kept
+only in the registration form and request; the backend returns registration status, not the
+identifier. Run `npm run test:tckn-registration` for the focused validation, route, privacy, and API
+contract tests.
+

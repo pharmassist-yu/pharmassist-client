@@ -33,6 +33,10 @@ export interface AuthenticatedPatient {
   tcknRegistered: boolean;
 }
 
+export type TcknRegistrationResult =
+  | { success: true }
+  | { success: false; error: 'identifier-conflict' };
+
 export type RegistrationResult =
   | { success: true }
   | { success: false; error: 'email-already-registered' };
@@ -50,6 +54,7 @@ let webCsrfToken: string | null = null;
 const sessionInvalidListeners = new Set<(generation: number, errorCode: string | null) => void>();
 let loginOperationInProgress = false;
 let logoutOperationInProgress = false;
+let tcknRegistrationInProgress = false;
 
 export function subscribeSessionInvalid(
   listener: (generation: number, errorCode: string | null) => void,
@@ -84,10 +89,17 @@ export class ApiError extends Error {
   readonly status?: number;
   readonly userMessage: string;
   readonly data?: unknown;
+  readonly retryAfterSeconds?: number;
 
   constructor(
     message: string,
-    options: { code: ApiErrorCode; userMessage: string; status?: number; data?: unknown },
+    options: {
+      code: ApiErrorCode;
+      userMessage: string;
+      status?: number;
+      data?: unknown;
+      retryAfterSeconds?: number;
+    },
   ) {
     super(message);
     this.name = 'ApiError';
@@ -95,6 +107,7 @@ export class ApiError extends Error {
     this.status = options.status;
     this.userMessage = options.userMessage;
     this.data = options.data;
+    this.retryAfterSeconds = options.retryAfterSeconds;
   }
 }
 
@@ -307,6 +320,7 @@ export async function apiRequest<T = unknown>(
         status: response.status,
         userMessage: mapHttpStatusToUserMessage(response.status),
         data: parsedData,
+        retryAfterSeconds: parseRetryAfter(response.headers.get('Retry-After')),
       });
     }
 
@@ -344,6 +358,14 @@ export async function apiRequest<T = unknown>(
     clearTimeout(timeoutId);
     signal?.removeEventListener('abort', handleExternalAbort);
   }
+}
+
+function parseRetryAfter(value: string | null): number | undefined {
+  if (!value || !/^\d+$/.test(value)) {
+    return undefined;
+  }
+  const seconds = Number(value);
+  return Number.isSafeInteger(seconds) ? seconds : undefined;
 }
 
 export async function pingBackend(signal?: AbortSignal): Promise<PingResult> {
@@ -426,6 +448,56 @@ export async function register(input: RegistrationRequest): Promise<Registration
   }
 }
 
+export async function registerTckn(tckn: string): Promise<TcknRegistrationResult> {
+  if (tcknRegistrationInProgress) {
+    throw new ApiError('TCKN registration already in progress.', {
+      code: 'CONFIG_ERROR',
+      userMessage: 'Kayıt isteği devam ediyor. Lütfen bekleyin.',
+    });
+  }
+  tcknRegistrationInProgress = true;
+
+  try {
+    const registrationGeneration = getSessionGeneration();
+    if (!isNativeAuthPlatform() && !webCsrfToken) {
+      await acquireCsrf(registrationGeneration);
+    }
+
+    const { data } = await apiRequest<{ tcknRegistered?: unknown }>('/api/v1/profile/tckn', {
+      method: 'PUT',
+      body: { tckn },
+      csrf: !isNativeAuthPlatform(),
+      sessionGeneration: registrationGeneration,
+    });
+
+    if (!data || data.tcknRegistered !== true) {
+      throw new ApiError('Invalid TCKN registration response.', {
+        code: 'INVALID_RESPONSE',
+        userMessage: 'Kayıt durumu sunucudan doğrulanamadı. Lütfen tekrar deneyin.',
+      });
+    }
+    if (!isSessionGenerationCurrent(registrationGeneration)) {
+      throw new ApiError('TCKN registration belongs to a superseded session.', {
+        code: 'CONFIG_ERROR',
+        userMessage: 'Oturum değiştiği için kayıt doğrulanamadı. Lütfen yeniden deneyin.',
+      });
+    }
+
+    return { success: true };
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      error.status === 409 &&
+      getBackendErrorCode(error.data) === 'TCKN_REGISTRATION_CONFLICT'
+    ) {
+      return { success: false, error: 'identifier-conflict' };
+    }
+    throw error;
+  } finally {
+    tcknRegistrationInProgress = false;
+  }
+}
+
 export async function login(input: LoginRequest): Promise<LoginResult> {
   if (loginOperationInProgress || logoutOperationInProgress) {
     throw new ApiError('Authentication operation already in progress.', {
@@ -467,7 +539,8 @@ export async function login(input: LoginRequest): Promise<LoginResult> {
       !patient ||
       typeof patient.userId !== 'string' ||
       typeof patient.fullName !== 'string' ||
-      patient.role !== 'PATIENT'
+      patient.role !== 'PATIENT' ||
+      typeof patient.tcknRegistered !== 'boolean'
     ) {
       throw new ApiError('Invalid login response.', {
         code: 'INVALID_RESPONSE',
@@ -523,8 +596,7 @@ export async function login(input: LoginRequest): Promise<LoginResult> {
       patient: {
         ...patient,
         email: input.email.normalize('NFC').trim().toLowerCase(),
-        tcknRegistered:
-          typeof patient.tcknRegistered === 'boolean' ? patient.tcknRegistered : false,
+        tcknRegistered: patient.tcknRegistered,
       },
     };
   } catch (error) {
@@ -601,7 +673,8 @@ export async function getCurrentSession(
     !data ||
     typeof data.userId !== 'string' ||
     typeof data.fullName !== 'string' ||
-    data.role !== 'PATIENT'
+    data.role !== 'PATIENT' ||
+    typeof data.tcknRegistered !== 'boolean'
   ) {
     throw new ApiError('Invalid session response.', {
       code: 'INVALID_RESPONSE',
@@ -610,7 +683,7 @@ export async function getCurrentSession(
   }
   return {
     ...data,
-    tcknRegistered: typeof data.tcknRegistered === 'boolean' ? data.tcknRegistered : false,
+    tcknRegistered: data.tcknRegistered,
   };
 }
 
