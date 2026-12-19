@@ -11,6 +11,7 @@ interface ScreenHeaderProps {
   showBack?: boolean;
   backFallback?: Href;
   hideBackOnDesktop?: boolean;
+  onBack?: () => void;
 }
 
 export function ScreenHeader({
@@ -19,11 +20,17 @@ export function ScreenHeader({
   showBack = false,
   backFallback = '/home',
   hideBackOnDesktop = false,
+  onBack,
 }: ScreenHeaderProps) {
   const isDesktop = useIsDesktop();
   const shouldShowBack = showBack && !(hideBackOnDesktop && isDesktop);
 
   const handleBack = () => {
+    if (onBack) {
+      onBack();
+      return;
+    }
+
     if (router.canGoBack()) {
       router.back();
     } else {

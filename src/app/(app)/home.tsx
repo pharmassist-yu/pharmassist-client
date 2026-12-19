@@ -165,7 +165,7 @@ export default function HomeScreen() {
 
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Hatırlatıcılar ekranına git"
+            accessibilityLabel="İlaç Hatırlatıcı Prototipi ekranına git"
             onPress={() => router.push('/reminders')}
             style={({ pressed }) => [styles.navCard, pressed && styles.pressed]}
           >
@@ -174,9 +174,9 @@ export default function HomeScreen() {
                 <Ionicons name="notifications-outline" size={22} color={Colors.primary} />
               </View>
               <View style={styles.navTextGroup}>
-                <Text style={styles.navCardTitle}>Hatırlatıcılar</Text>
+                <Text style={styles.navCardTitle}>İlaç Hatırlatıcı Prototipi</Text>
                 <Text style={styles.navCardSubtitle}>
-                  Yaklaşan doz alarmları ve planlama ekranına geçin
+                  Örnek ilaçla geçici hatırlatma akışını deneyin
                 </Text>
               </View>
             </View>

@@ -128,7 +128,7 @@ export function AppShell({ children }: AppShellProps) {
             {SIDEBAR_MAIN_ITEMS.map((item) => {
               const isActive =
                 item.href === '/home'
-                  ? pathname === '/home' || pathname === '/reminders'
+                  ? pathname === '/home' || pathname === '/reminders' || pathname.startsWith('/reminders/')
                   : item.href === '/medication-search'
                     ? pathname === '/medication-search' || pathname.startsWith('/medications')
                     : pathname === item.href;
