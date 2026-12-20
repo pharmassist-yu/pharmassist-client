@@ -533,26 +533,14 @@ function HealthProfileForm({ initialProfile, patient, generation }: {
     setRefreshed(false);
   };
 
-  return (
-    <>
-      <KeyboardAvoidingView
-        behavior={
-          Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined
-        }
-        style={styles.keyboardAvoidingView}
-      >
-        <TouchableWithoutFeedback
-  onPress={() => Keyboard.dismiss()}
-  accessible={false}
-  disabled={Platform.OS === 'web'}
->
-          <ScrollView
-            contentContainerStyle={styles.scrollContent}
-            keyboardDismissMode={
-              Platform.OS === 'ios' ? 'interactive' : Platform.OS === 'android' ? 'on-drag' : 'none'
-            }
-            keyboardShouldPersistTaps="handled"
-          >
+  const scrollContent = (
+    <ScrollView
+      contentContainerStyle={styles.scrollContent}
+      keyboardDismissMode={
+        Platform.OS === 'ios' ? 'interactive' : Platform.OS === 'android' ? 'on-drag' : 'none'
+      }
+      keyboardShouldPersistTaps="handled"
+    >
             <View style={styles.container}>
               <ScreenHeader
                 title="Sağlık Profili"
@@ -806,7 +794,23 @@ function HealthProfileForm({ initialProfile, patient, generation }: {
               <ProfileListSection section="medications" initialList={initialProfile.lists.medications} generation={generation} />
             </View>
           </ScrollView>
-        </TouchableWithoutFeedback>
+  );
+
+  return (
+    <>
+      <KeyboardAvoidingView
+        behavior={
+          Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined
+        }
+        style={styles.keyboardAvoidingView}
+      >
+        {Platform.OS === 'web' ? (
+          scrollContent
+        ) : (
+          <TouchableWithoutFeedback onPress={() => Keyboard.dismiss()} accessible={false}>
+            {scrollContent}
+          </TouchableWithoutFeedback>
+        )}
       </KeyboardAvoidingView>
 
       {Platform.OS === 'ios' && (
