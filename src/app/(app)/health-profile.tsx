@@ -210,6 +210,82 @@ function WebDateInput({
   );
 }
 
+function createUtcNoonDate(date: Date): Date {
+  return new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), 12));
+}
+
+function NativeDateInput({
+  value,
+  disabled,
+  hasError,
+  onChangeDate,
+  onOpenCalendar,
+}: {
+  value: string;
+  disabled: boolean;
+  hasError: boolean;
+  onChangeDate: (nextTurkishDate: string) => void;
+  onOpenCalendar: () => void;
+}) {
+  const [isFocused, setIsFocused] = useState(false);
+
+  const handleChangeText = (input: string) => {
+    const isDeletingTrailingDot =
+      input.length === value.length - 1 && value.endsWith('.') && value.startsWith(input);
+    const normalizedInput = isDeletingTrailingDot ? input.slice(0, -1) : input;
+    const formatted = formatDateOfBirthInput(normalizedInput, value);
+    onChangeDate(formatted.value);
+  };
+
+  return (
+    <View
+      style={[
+        styles.input,
+        styles.nativeDateRow,
+        isFocused && !hasError && styles.nativeDateRowFocused,
+        hasError && styles.inputError,
+      ]}
+    >
+      <TextInput
+        accessibilityLabel="Doğum Tarihi"
+        editable={!disabled}
+        keyboardType="number-pad"
+        maxLength={10}
+        onBlur={() => setIsFocused(false)}
+        onChangeText={handleChangeText}
+        onFocus={() => setIsFocused(true)}
+        placeholder="GG.AA.YYYY"
+        placeholderTextColor={Colors.textMuted}
+        style={styles.nativeDateTextInput}
+        value={value}
+      />
+      {value ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Doğum tarihini temizle"
+          disabled={disabled}
+          hitSlop={6}
+          onPress={() => onChangeDate('')}
+          style={({ pressed }) => [styles.nativeDateIconButton, pressed && styles.pressed]}
+        >
+          <Ionicons name="close-circle" size={20} color={Colors.textSecondary} />
+        </Pressable>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Takvimden doğum tarihi seç"
+        accessibilityHint="Takvim açılır."
+        disabled={disabled}
+        hitSlop={6}
+        onPress={onOpenCalendar}
+        style={({ pressed }) => [styles.nativeDateIconButton, pressed && styles.pressed]}
+      >
+        <Ionicons name="calendar-outline" size={20} color={Colors.textSecondary} />
+      </Pressable>
+    </View>
+  );
+}
+
 function RadioGroup({
   label,
   options,
@@ -366,10 +442,7 @@ function HealthProfileForm({ initialProfile, patient, generation }: {
     Keyboard.dismiss();
     if (Platform.OS === 'ios') {
       const date = parseDateOfBirth(profileDraft.dateOfBirth) ?? new Date();
-
-setDatePickerDraft(
-  new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), 12))
-);
+      setDatePickerDraft(createUtcNoonDate(date));
     }
     setNativeDatePickerOpen(true);
   };
@@ -557,59 +630,16 @@ setDatePickerDraft(
                         value={profileDraft.dateOfBirth}
                       />
                     )}
-                    {Platform.OS === 'ios' && (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Doğum Tarihi seç"
-                        accessibilityHint="Takvim açılır."
-                        onPress={openNativeDatePicker}
-                        style={({ pressed }) => [
-                          styles.input,
-                          styles.datePickerButton,
-                          profileErrors.dateOfBirth && styles.inputError,
-                          pressed && styles.pressed,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.datePickerText,
-                            !profileDraft.dateOfBirth && styles.datePickerPlaceholder,
-                          ]}
-                        >
-                          {profileDraft.dateOfBirth || 'GG.AA.YYYY'}
-                        </Text>
-                        <Ionicons name="calendar-outline" size={18} color={Colors.textSecondary} />
-                      </Pressable>
-                    )}
-                    {Platform.OS === 'android' && (
+                    {Platform.OS !== 'web' && (
                       <>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Doğum Tarihi seç"
-                          accessibilityHint="Takvim açılır."
-                          onPress={openNativeDatePicker}
-                          style={({ pressed }) => [
-                            styles.input,
-                            styles.datePickerButton,
-                            profileErrors.dateOfBirth && styles.inputError,
-                            pressed && styles.pressed,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.datePickerText,
-                              !profileDraft.dateOfBirth && styles.datePickerPlaceholder,
-                            ]}
-                          >
-                            {profileDraft.dateOfBirth || 'GG.AA.YYYY'}
-                          </Text>
-                          <Ionicons
-                            name="calendar-outline"
-                            size={18}
-                            color={Colors.textSecondary}
-                          />
-                        </Pressable>
-                        {isNativeDatePickerOpen && (
+                        <NativeDateInput
+                          disabled={saving}
+                          hasError={Boolean(profileErrors.dateOfBirth)}
+                          onChangeDate={(nextDate) => updateProfile('dateOfBirth', nextDate)}
+                          onOpenCalendar={openNativeDatePicker}
+                          value={profileDraft.dateOfBirth}
+                        />
+                        {Platform.OS === 'android' && isNativeDatePickerOpen && (
                           <DateTimePicker
                             display="default"
                             maximumDate={new Date()}
@@ -809,7 +839,7 @@ minimumDate={new Date(Date.UTC(1900, 0, 1))}
                 onValueChange={(_event, date) => setDatePickerDraft(date)}
                 style={styles.iosDatePicker}
                 themeVariant="light"
-                value={datePickerDraft ?? new Date()}
+                value={datePickerDraft ?? createUtcNoonDate(new Date())}
               />
               <View style={styles.datePickerActions}>
                 <Pressable
@@ -1044,6 +1074,32 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  nativeDateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 44,
+    paddingVertical: 0,
+    paddingRight: 2,
+    gap: 2,
+  },
+  nativeDateRowFocused: {
+    borderColor: Colors.primary,
+  },
+  nativeDateTextInput: {
+    flex: 1,
+    minWidth: 0,
+    height: '100%',
+    paddingVertical: 0,
+    paddingHorizontal: 0,
+    fontSize: FontSizes.sm,
+    color: Colors.text,
+  },
+  nativeDateIconButton: {
+    width: 36,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   datePickerButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1052,9 +1108,6 @@ const styles = StyleSheet.create({
   datePickerText: {
     fontSize: FontSizes.sm,
     color: Colors.text,
-  },
-  datePickerPlaceholder: {
-    color: Colors.textMuted,
   },
   helperText: {
     fontSize: FontSizes.xs,
