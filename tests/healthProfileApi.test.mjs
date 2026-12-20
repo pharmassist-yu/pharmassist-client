@@ -442,3 +442,147 @@ test('large record versions are sent as exact headers; adjacent large condition 
   assert.equal(requests.at(-1).headers['x-entry-version'], exact);
   assert.match(requests.at(-1).rawBody, /"conditionId":9007199254740993/);
 });
+
+test('medication selection resolves a current result by exact stable ID and never inherits another product regimen', async () => {
+  const { confirmMedicationSelection, resolveMedicationCandidate } = await import('@/services/medicationEntryPresentation');
+  const first = { id: '9007199254740992', name: 'Test product A' };
+  const second = { id: '9007199254740993', name: 'Test product B' };
+  const previous = { selected: first, dose: profile.emptyDoseDraft(dosage), explicitUnit: { id: '7', code: 'tablet' } };
+  assert.equal(resolveMedicationCandidate([first, second], second.id), second);
+  assert.equal(resolveMedicationCandidate([first], second.id), undefined);
+  assert.equal(resolveMedicationCandidate([first, second], undefined), undefined);
+  const same = confirmMedicationSelection(previous, { ...first, detail: 'Updated description' });
+  assert.deepEqual(same.dose, previous.dose);
+  assert.deepEqual(same.explicitUnit, previous.explicitUnit);
+  assert.deepEqual(confirmMedicationSelection(previous, second), {
+    selected: second, dose: profile.emptyDoseDraft(), explicitUnit: undefined,
+  });
+  assert.deepEqual(previous.dose, profile.emptyDoseDraft(dosage));
+  assert.deepEqual(confirmMedicationSelection({ dose: profile.emptyDoseDraft() }, first).dose, profile.emptyDoseDraft());
+});
+
+test('medication dose and regular frequency previews describe the actual user-entered values', async () => {
+  const { medicationDraftPreview } = await import('@/services/medicationEntryPresentation');
+  const units = [{ id: '7', name: 'tablet' }];
+  const dose = { ...profile.emptyDoseDraft(dosage), doseValue: '0,5' };
+  assert.deepEqual(medicationDraftPreview(profile.emptyDoseDraft(), units), { doseText: null, frequencyText: null });
+  assert.deepEqual(medicationDraftPreview(dose, units), {
+    doseText: 'Her kullanımda 0,5 tablet', frequencyText: 'Günde 2 kez',
+  });
+  assert.equal(medicationDraftPreview({ ...dose, intervalValue: '3', intervalUnit: 'WEEK' }, units).frequencyText, '3 hafta içinde 2 kez');
+  assert.equal(medicationDraftPreview({ ...dose, doseValue: '0' }, units).doseText, null);
+  assert.equal(medicationDraftPreview({ ...dose, doseValue: '1,1234' }, units).doseText, null);
+  assert.equal(medicationDraftPreview(dose, []).doseText, null);
+  assert.equal(medicationDraftPreview({ ...dose, doseCount: '0' }, units).frequencyText, null);
+  assert.equal(medicationDraftPreview({ ...dose, doseCount: '2147483648' }, units).frequencyText, null);
+  assert.equal(medicationDraftPreview({ ...dose, intervalUnit: 'constructor' }, units).frequencyText, null);
+});
+
+test('medication preview distinguishes optional as-needed frequency and does not summarize a partial interval', async () => {
+  const { medicationDraftPreview } = await import('@/services/medicationEntryPresentation');
+  const units = [{ id: '7', name: 'tablet' }];
+  const dose = { ...profile.emptyDoseDraft(dosage), frequencyType: 'AS_NEEDED' };
+  assert.equal(medicationDraftPreview(dose, units).frequencyText, 'Gerektiğinde · Günde 2 kez');
+  assert.equal(medicationDraftPreview({ ...dose, intervalValue: '' }, units).frequencyText, null);
+  assert.equal(medicationDraftPreview({ ...dose, intervalValue: '', intervalUnit: '', doseCount: '' }, units).frequencyText,
+    'Gerektiğinde');
+});
+
+test('medication dose preview respects stored and current dose-unit consistency', async () => {
+  const { medicationDraftPreview } = await import('@/services/medicationEntryPresentation');
+  const entry = profile.parseProfileList('medications', present([medicine()])).items[0];
+  const dose = profile.emptyDoseDraft(entry.dosage);
+  const changedUnits = [{ id: '7', name: 'mg' }, { id: '8', name: 'tablet' }];
+  assert.equal(medicationDraftPreview(dose, changedUnits, entry).doseText, null);
+  assert.equal(medicationDraftPreview(dose, changedUnits, entry, { id: '7', code: 'mg' }).doseText, null);
+  assert.equal(medicationDraftPreview({ ...dose, doseUnitId: '8' }, changedUnits, entry).doseText, null);
+  assert.equal(medicationDraftPreview({ ...dose, doseUnitId: '8' }, changedUnits, entry, { id: '8', code: 'tablet' }).doseText,
+    'Her kullanımda 0,5 tablet');
+});
+
+test('frequency choices map to the unchanged API contract and preserve the independent dose', async () => {
+  const { frequencyDraftForMode, frequencyInputError, inferFrequencyMode, frequencySummary, savedFrequencySummary } =
+    await import('@/services/medicationEntryPresentation');
+  const units = [{ id: '7', name: 'tablet' }];
+  const initial = profile.emptyDoseDraft(dosage);
+
+  const period = frequencyDraftForMode(initial, 'PER_PERIOD');
+  assert.equal(period.intervalValue, '1');
+  assert.equal(period.doseCount, '');
+  assert.equal(period.intervalUnit, '');
+  assert.equal(period.doseValue, initial.doseValue);
+  assert.equal(period.doseUnitId, initial.doseUnitId);
+  assert.ok(frequencyInputError(period, 'PER_PERIOD'));
+  for (const [unit, count, expected] of [
+    ['DAY', '2', 'Günde 2 kez'], ['WEEK', '3', 'Haftada 3 kez'],
+    ['MONTH', '1', 'Ayda 1 kez'], ['HOUR', '2', 'Saatte 2 kez'],
+  ]) {
+    const draft = { ...period, intervalUnit: unit, doseCount: count };
+    assert.equal(frequencyInputError(draft, 'PER_PERIOD'), null);
+    assert.equal(frequencySummary(draft, 'PER_PERIOD'), expected);
+    const result = profile.validateDosage(draft, units);
+    assert.equal(result.valid, true);
+    assert.deepEqual(result.dosage, { ...dosage, doseCount: Number(count), intervalValue: 1, intervalUnit: unit });
+    assert.equal(savedFrequencySummary(result.dosage), expected);
+  }
+
+  const interval = frequencyDraftForMode(initial, 'EVERY_INTERVAL');
+  assert.equal(interval.doseCount, '1');
+  assert.equal(interval.intervalValue, '');
+  assert.equal(interval.intervalUnit, '');
+  assert.equal(interval.doseUnitId, initial.doseUnitId);
+  assert.ok(frequencyInputError(interval, 'EVERY_INTERVAL'));
+  for (const [unit, length, expected] of [
+    ['HOUR', '8', '8 saatte bir'], ['DAY', '2', '2 günde bir'],
+    ['WEEK', '2', '2 haftada bir'], ['MONTH', '3', '3 ayda bir'],
+  ]) {
+    const draft = { ...interval, intervalUnit: unit, intervalValue: length };
+    assert.equal(frequencyInputError(draft, 'EVERY_INTERVAL'), null);
+    assert.equal(frequencySummary(draft, 'EVERY_INTERVAL'), expected);
+    const result = profile.validateDosage(draft, units);
+    assert.equal(result.valid, true);
+    assert.deepEqual(result.dosage, { ...dosage, doseCount: 1, intervalValue: Number(length), intervalUnit: unit });
+    assert.equal(inferFrequencyMode(profile.emptyDoseDraft(result.dosage)), 'EVERY_INTERVAL');
+    assert.equal(savedFrequencySummary(result.dosage), expected);
+  }
+
+  // These are equivalent in the existing API: 'daily once' versus 'every day once'.
+  const daily = { ...interval, intervalValue: '1', intervalUnit: 'DAY' };
+  assert.equal(frequencySummary(daily, 'EVERY_INTERVAL'), '1 günde bir');
+  assert.equal(frequencySummary(daily), 'Günde 1 kez');
+  assert.ok(frequencyInputError({ ...daily, doseCount: '2' }, 'EVERY_INTERVAL'));
+});
+
+test('legacy multi-period frequency, as-needed without a frequency, and mode switches are safe', async () => {
+  const { frequencyDraftForMode, frequencyInputError, inferFrequencyMode, frequencySummary, savedFrequencySummary } =
+    await import('@/services/medicationEntryPresentation');
+  const units = [{ id: '7', name: 'tablet' }];
+  const legacy = { ...dosage, doseCount: 3, intervalValue: 2, intervalUnit: 'WEEK' };
+  const draft = profile.emptyDoseDraft(legacy);
+  assert.equal(inferFrequencyMode(draft), 'PER_PERIOD');
+  assert.equal(frequencySummary(draft, 'PER_PERIOD'), '2 hafta içinde 3 kez');
+  assert.equal(frequencyInputError(draft, 'PER_PERIOD'), null);
+  assert.deepEqual(profile.validateDosage(draft, units).dosage, legacy);
+  assert.equal(savedFrequencySummary(legacy), '2 hafta içinde 3 kez');
+
+  const switched = frequencyDraftForMode(draft, 'EVERY_INTERVAL');
+  assert.equal(switched.doseValue, draft.doseValue);
+  assert.equal(frequencySummary(switched), null);
+  assert.equal(profile.validateDosage(switched, units).valid, false);
+  const restoredPeriod = frequencyDraftForMode(switched, 'PER_PERIOD');
+  assert.equal(restoredPeriod.intervalValue, '1');
+  assert.equal(restoredPeriod.doseCount, '');
+  assert.equal(restoredPeriod.intervalUnit, '');
+  assert.ok(frequencyInputError({ ...draft, doseCount: '0' }, 'PER_PERIOD'));
+  assert.ok(frequencyInputError({ ...draft, intervalValue: '1.5' }, 'PER_PERIOD'));
+  assert.ok(frequencyInputError({ ...draft, intervalUnit: 'constructor' }, 'PER_PERIOD'));
+
+  const needed = frequencyDraftForMode({ ...draft, frequencyType: 'AS_NEEDED' }, undefined);
+  assert.equal(inferFrequencyMode(needed), undefined);
+  assert.equal(frequencyInputError(needed), null);
+  assert.equal(frequencySummary(needed), 'Gerektiğinde');
+  const result = profile.validateDosage(needed, units);
+  assert.equal(result.valid, true);
+  assert.deepEqual(result.dosage, { ...dosage, frequencyType: 'AS_NEEDED', doseCount: null, intervalValue: null, intervalUnit: null });
+  assert.ok(frequencyInputError({ ...needed, frequencyType: 'REGULAR' }));
+});
