@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { createElement, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect } from 'expo-router';
 import { DateTimePicker } from '@expo/ui/community/datetime-picker';
@@ -15,6 +15,8 @@ import {
   TextInput,
   TouchableWithoutFeedback,
   View,
+  type TextStyle,
+  type ViewStyle,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useIsDesktop } from '@/components/AppShell';
@@ -61,6 +63,152 @@ const STATUS_OPTIONS: ChoiceOption[] = [
   { id: 'no', label: 'Hayır' },
   { id: 'unspecified', label: 'Belirtilmedi' },
 ];
+
+function turkishDateToIsoDate(value: string): string {
+  const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(value.trim());
+  return match ? `${match[3]}-${match[2]}-${match[1]}` : '';
+}
+
+function isoDateToTurkishDate(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  return match ? `${match[3]}.${match[2]}.${match[1]}` : '';
+}
+
+function getLocalTodayIsoDate(): string {
+  const now = new Date();
+  const year = String(now.getFullYear());
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+type TextSelection = { start: number; end: number };
+
+function WebDateInput({
+  value,
+  disabled,
+  hasError,
+  onChangeDate,
+}: {
+  value: string;
+  disabled: boolean;
+  hasError: boolean;
+  onChangeDate: (nextTurkishDate: string) => void;
+}) {
+  const hiddenDateInputRef = useRef<HTMLInputElement | null>(null);
+  const selectionRef = useRef<TextSelection>({ start: 0, end: 0 });
+  const [selection, setSelection] = useState<TextSelection | null>(null);
+  const [isWebDateFocused, setIsWebDateFocused] = useState(false);
+
+  const applyExternalDate = (nextTurkishDate: string) => {
+    const caret = { start: nextTurkishDate.length, end: nextTurkishDate.length };
+    selectionRef.current = caret;
+    setSelection(null);
+    onChangeDate(nextTurkishDate);
+  };
+
+  const openCalendar = () => {
+    if (disabled) return;
+    const input = hiddenDateInputRef.current;
+    if (!input) return;
+    try {
+      if (typeof input.showPicker === 'function') {
+        input.showPicker();
+        return;
+      }
+    } catch {
+      // Fall back to focus + click when showPicker is unsupported or blocked.
+    }
+    input.focus();
+    input.click();
+  };
+
+  return (
+    <View
+      style={[
+        styles.input,
+        styles.webDateRow,
+        isWebDateFocused && !hasError && styles.webDateRowFocused,
+        isWebDateFocused && !hasError && webDateFocusRingStyle,
+        hasError && styles.inputError,
+      ]}
+    >
+      <TextInput
+        accessibilityLabel="Doğum Tarihi"
+        editable={!disabled}
+        keyboardType="numbers-and-punctuation"
+        onBlur={() => setIsWebDateFocused(false)}
+        onChangeText={(input) => {
+          const formatted = formatDateOfBirthInput(input, value, selectionRef.current.start);
+          const nextSelection = {
+            start: formatted.selectionStart,
+            end: formatted.selectionStart,
+          };
+          selectionRef.current = nextSelection;
+          setSelection(nextSelection);
+          onChangeDate(formatted.value);
+        }}
+        onFocus={() => setIsWebDateFocused(true)}
+        onSelectionChange={({ nativeEvent }) => {
+          selectionRef.current = nativeEvent.selection;
+          setSelection(nativeEvent.selection);
+        }}
+        placeholder="GG.AA.YYYY"
+        placeholderTextColor={Colors.textMuted}
+        selection={selection ?? undefined}
+        style={[styles.webDateTextInput, webNoOutlineStyle]}
+        value={value}
+      />
+      {value ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Doğum tarihini temizle"
+          disabled={disabled}
+          onPress={() => applyExternalDate('')}
+          style={({ pressed }) => [styles.webDateIconButton, pressed && styles.pressed]}
+        >
+          <Ionicons name="close-circle" size={20} color={Colors.textSecondary} />
+        </Pressable>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Takvimden doğum tarihi seç"
+        disabled={disabled}
+        onPress={openCalendar}
+        style={({ pressed }) => [styles.webDateIconButton, pressed && styles.pressed]}
+      >
+        <Ionicons name="calendar-outline" size={20} color={Colors.textSecondary} />
+      </Pressable>
+      {createElement('input', {
+        ref: hiddenDateInputRef,
+        type: 'date',
+        tabIndex: -1,
+        'aria-hidden': true,
+        min: '1900-01-01',
+        max: getLocalTodayIsoDate(),
+        value: turkishDateToIsoDate(value),
+        onChange: (event: ChangeEvent<HTMLInputElement>) => {
+          const nextTurkishDate = isoDateToTurkishDate(event.target.value);
+          if (nextTurkishDate) {
+            applyExternalDate(nextTurkishDate);
+          }
+        },
+        style: {
+          position: 'absolute',
+          right: 12,
+          bottom: 0,
+          width: 1,
+          height: 1,
+          opacity: 0,
+          pointerEvents: 'none',
+          border: 0,
+          padding: 0,
+          margin: 0,
+        },
+      })}
+    </View>
+  );
+}
 
 function RadioGroup({
   label,
@@ -191,10 +339,6 @@ function HealthProfileForm({ initialProfile, patient, generation }: {
   }, []);
   const [isNativeDatePickerOpen, setNativeDatePickerOpen] = useState(false);
   const [datePickerDraft, setDatePickerDraft] = useState<Date | null>(null);
-  const [webDateSelection, setWebDateSelection] = useState<{ start: number; end: number } | null>(
-    null,
-  );
-  const webDateSelectionRef = useRef({ start: 0, end: 0 });
 
   const profile = toPersonalInformation(demographics, patient);
   const age = profileDraft.dateOfBirth === profile.dateOfBirth
@@ -406,36 +550,10 @@ setDatePickerDraft(
                   <View style={styles.fieldGroup}>
                     <Text style={styles.fieldLabel}>Doğum Tarihi</Text>
                     {Platform.OS === 'web' && (
-                      <TextInput
-                        accessibilityLabel="Doğum Tarihi"
-                        editable={!saving}
-                        keyboardType="numbers-and-punctuation"
-                        onChangeText={(input) => {
-                          const formatted = formatDateOfBirthInput(
-                            input,
-                            profileDraft.dateOfBirth,
-                            webDateSelectionRef.current.start,
-                          );
-                          const selection = {
-                            start: formatted.selectionStart,
-                            end: formatted.selectionStart,
-                          };
-                          webDateSelectionRef.current = selection;
-                          setWebDateSelection(selection);
-                          updateProfile('dateOfBirth', formatted.value);
-                        }}
-                        onSelectionChange={({ nativeEvent }) => {
-                          if (Platform.OS === 'web') {
-                            webDateSelectionRef.current = nativeEvent.selection;
-                            setWebDateSelection(nativeEvent.selection);
-                          }
-                        }}
-                        placeholder="GG.AA.YYYY"
-                        placeholderTextColor={Colors.textMuted}
-                        selection={
-                          Platform.OS === 'web' ? (webDateSelection ?? undefined) : undefined
-                        }
-                        style={[styles.input, profileErrors.dateOfBirth && styles.inputError]}
+                      <WebDateInput
+                        disabled={saving}
+                        hasError={Boolean(profileErrors.dateOfBirth)}
+                        onChangeDate={(nextDate) => updateProfile('dateOfBirth', nextDate)}
                         value={profileDraft.dateOfBirth}
                       />
                     )}
@@ -500,8 +618,10 @@ setDatePickerDraft(
                             negativeButton={{ label: 'Vazgeç' }}
                             onDismiss={() => setNativeDatePickerOpen(false)}
                             onValueChange={(_event, date) => {
-                              updateProfile('dateOfBirth', formatDateOfBirth(date));
                               setNativeDatePickerOpen(false);
+                              if (date) {
+                                updateProfile('dateOfBirth', formatDateOfBirth(date));
+                              }
                             }}
                             positiveButton={{ label: 'Tamam' }}
                             presentation="dialog"
@@ -516,12 +636,6 @@ setDatePickerDraft(
                       </Text>
                     )}
                     <Text style={styles.calculatedAgeText}>Yaş: {age ?? 'Belirtilmedi'}</Text>
-                    {!!profileDraft.dateOfBirth && (
-                      <Pressable accessibilityRole="button" disabled={saving}
-                        onPress={() => updateProfile('dateOfBirth', '')} style={styles.secondaryButton}>
-                        <Text style={styles.secondaryButtonText}>Doğum tarihini temizle</Text>
-                      </Pressable>
-                    )}
                   </View>
                 </View>
                 <View
@@ -731,6 +845,20 @@ minimumDate={new Date(Date.UTC(1900, 0, 1))}
   );
 }
 
+const webNoOutlineStyle = Platform.select<TextStyle>({
+  web: {
+    outlineStyle: 'none',
+    outlineWidth: 0,
+    outlineColor: 'transparent',
+  } as unknown as TextStyle,
+});
+
+const webDateFocusRingStyle = Platform.select<ViewStyle>({
+  web: {
+    boxShadow: `0 0 0 3px ${Colors.primarySoft}`,
+  } as unknown as ViewStyle,
+});
+
 const styles = StyleSheet.create({
   keyboardAvoidingView: {
     flex: 1,
@@ -888,6 +1016,33 @@ const styles = StyleSheet.create({
   },
   inputError: {
     borderColor: Colors.danger,
+  },
+  webDateRow: {
+    position: 'relative',
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 44,
+    paddingVertical: 0,
+    paddingRight: 2,
+    gap: 2,
+  },
+  webDateRowFocused: {
+    borderColor: Colors.primary,
+  },
+  webDateTextInput: {
+    flex: 1,
+    minWidth: 0,
+    height: '100%',
+    paddingVertical: 0,
+    paddingHorizontal: 0,
+    fontSize: FontSizes.sm,
+    color: Colors.text,
+  },
+  webDateIconButton: {
+    width: 36,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   datePickerButton: {
     flexDirection: 'row',

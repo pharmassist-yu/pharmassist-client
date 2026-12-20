@@ -38,7 +38,7 @@ export default function RegisterScreen() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [isPasswordConfirmationVisible, setIsPasswordConfirmationVisible] = useState(false);
-  const [feedback, setFeedback] = useState<{ message: string; success: boolean } | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
 
   const updateField = (field: keyof RegistrationFormValues, value: string) => {
     const updatedValues = { ...values, [field]: value };
@@ -69,7 +69,6 @@ export default function RegisterScreen() {
       });
 
       if (result.success) {
-        setFeedback({ message: 'Hesabınız başarıyla oluşturuldu.', success: true });
         setValues((currentValues) => ({
           ...currentValues,
           password: '',
@@ -77,11 +76,9 @@ export default function RegisterScreen() {
         }));
         setIsPasswordVisible(false);
         setIsPasswordConfirmationVisible(false);
+        router.replace({ pathname: '/login', params: { registered: '1' } });
       } else {
-        setFeedback({
-          message: 'Bu e-posta adresi zaten kayıtlı veya kayıt tamamlanamadı.',
-          success: false,
-        });
+        setFeedback('Bu e-posta adresi zaten kayıtlı veya kayıt tamamlanamadı.');
       }
     } catch (error) {
       if (error instanceof ApiError) {
@@ -93,12 +90,9 @@ export default function RegisterScreen() {
               : error.code === 'NETWORK_ERROR' || error.code === 'TIMEOUT'
                 ? error.userMessage
                 : 'Kayıt sırasında beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.';
-        setFeedback({ message, success: false });
+        setFeedback(message);
       } else {
-        setFeedback({
-          message: 'Kayıt sırasında beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.',
-          success: false,
-        });
+        setFeedback('Kayıt sırasında beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.');
       }
     } finally {
       setIsSubmitting(false);
@@ -248,14 +242,8 @@ export default function RegisterScreen() {
               </View>
 
               {feedback ? (
-                <Text
-                  accessibilityRole="alert"
-                  style={[
-                    styles.feedback,
-                    feedback.success ? styles.successFeedback : styles.errorFeedback,
-                  ]}
-                >
-                  {feedback.message}
+                <Text accessibilityRole="alert" style={styles.feedback}>
+                  {feedback}
                 </Text>
               ) : null}
 
@@ -374,17 +362,11 @@ const styles = StyleSheet.create({
   },
   feedback: {
     borderRadius: 10,
+    backgroundColor: Colors.dangerSoft,
+    color: Colors.danger,
     fontSize: FontSizes.sm,
     lineHeight: 20,
     padding: 12,
-  },
-  successFeedback: {
-    backgroundColor: Colors.successSoft,
-    color: Colors.success,
-  },
-  errorFeedback: {
-    backgroundColor: Colors.dangerSoft,
-    color: Colors.danger,
   },
   primaryButton: {
     backgroundColor: Colors.primary,
