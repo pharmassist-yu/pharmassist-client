@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { PlaceholderCard } from '@/components/PlaceholderCard';
 import { Colors } from '@/constants/colors';
 import { FontSizes } from '@/constants/typography';
 import { useAuth } from '@/contexts/AuthContext';
@@ -35,29 +34,35 @@ export default function WelcomeScreen() {
             </View>
           ) : null}
 
-          <PlaceholderCard
-            icon="medical-outline"
-            title="Hoş Geldiniz"
-            description="Bu alan PharmAssist karşılama ekranı için yer tutucu içeriktir. Giriş veya kayıt ekranlarına aşağıdaki butonlardan geçebilirsiniz."
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Giriş Yap"
-              onPress={() => router.push('/login')}
-              style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryButtonText}>Giriş Yap</Text>
-            </Pressable>
+          <View style={styles.welcomeCard}>
+            <View style={styles.welcomeIconContainer}>
+              <Ionicons name="medical-outline" size={24} color={Colors.primary} />
+            </View>
+            <Text style={styles.welcomeTitle}>Hoş Geldiniz</Text>
+            <Text style={styles.welcomeDescription}>
+              Sağlık profilinizi oluşturun, ilaç bilgilerini inceleyin ve onayladığınız ürünler için
+              kayıtlı etken madde alerji kontrolü yapın.
+            </Text>
+            <View style={styles.welcomeActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Giriş Yap"
+                onPress={() => router.push('/login')}
+                style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.primaryButtonText}>Giriş Yap</Text>
+              </Pressable>
 
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Kayıt Ol"
-              onPress={() => router.push('/register')}
-              style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
-            >
-              <Text style={styles.secondaryButtonText}>Kayıt Ol</Text>
-            </Pressable>
-          </PlaceholderCard>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Kayıt Ol"
+                onPress={() => router.push('/register')}
+                style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.secondaryButtonText}>Kayıt Ol</Text>
+              </Pressable>
+            </View>
+          </View>
 
           <View style={styles.previewSection}>
             <View style={styles.divider} />
@@ -132,6 +137,37 @@ const styles = StyleSheet.create({
   tagline: {
     fontSize: FontSizes.sm,
     color: Colors.textSecondary,
+  },
+  welcomeCard: {
+    backgroundColor: Colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    padding: 20,
+    gap: 10,
+  },
+  welcomeIconContainer: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: Colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  welcomeTitle: {
+    fontSize: FontSizes.lg,
+    fontWeight: '600',
+    color: Colors.text,
+  },
+  welcomeDescription: {
+    fontSize: FontSizes.sm,
+    color: Colors.textSecondary,
+    lineHeight: 20,
+  },
+  welcomeActions: {
+    marginTop: 8,
+    gap: 10,
   },
   primaryButton: {
     backgroundColor: Colors.primary,

@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import {
@@ -31,12 +31,18 @@ const EMPTY_FORM: LoginFormValues = {
 
 export default function LoginScreen() {
   const { signIn } = useAuth();
+  const params = useLocalSearchParams<{ registered?: string | string[] }>();
+  const registeredParam = Array.isArray(params.registered)
+    ? params.registered[0]
+    : params.registered;
+  const [dismissedRegisteredNotice, setDismissedRegisteredNotice] = useState(false);
   const [values, setValues] = useState(EMPTY_FORM);
   const [errors, setErrors] = useState<LoginFieldErrors>({});
   const [hasSubmitted, setHasSubmitted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const showRegisteredNotice = registeredParam === '1' && !dismissedRegisteredNotice;
 
   const updateField = (field: keyof LoginFormValues, value: string) => {
     const updatedValues = { ...values, [field]: value };
@@ -51,6 +57,7 @@ export default function LoginScreen() {
     if (isSubmitting) return;
     setHasSubmitted(true);
     setFeedback(null);
+    setDismissedRegisteredNotice(true);
 
     const validationErrors = validateLogin(values);
     setErrors(validationErrors);
@@ -173,6 +180,20 @@ export default function LoginScreen() {
                 {renderFieldError(errors.password)}
               </View>
 
+              {showRegisteredNotice ? (
+                <View accessibilityLiveRegion="polite" style={styles.successBanner}>
+                  <Ionicons
+                    name="checkmark-circle-outline"
+                    size={18}
+                    color={Colors.success}
+                    style={styles.successBannerIcon}
+                  />
+                  <Text style={styles.successBannerText}>
+                    Hesabınız oluşturuldu. Şimdi giriş yapabilirsiniz.
+                  </Text>
+                </View>
+              ) : null}
+
               {feedback ? (
                 <Text accessibilityRole="alert" style={styles.feedback}>
                   {feedback}
@@ -293,6 +314,27 @@ const styles = StyleSheet.create({
     fontSize: FontSizes.sm,
     lineHeight: 20,
     padding: 12,
+  },
+  successBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.success,
+    backgroundColor: Colors.successSoft,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  successBannerIcon: {
+    marginTop: 1,
+  },
+  successBannerText: {
+    flex: 1,
+    color: Colors.success,
+    fontSize: FontSizes.sm,
+    lineHeight: 20,
+    fontWeight: '500',
   },
   brand: {
     fontSize: FontSizes.xl,
