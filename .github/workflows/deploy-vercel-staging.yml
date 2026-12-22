@@ -15,7 +15,9 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
@@ -37,29 +39,47 @@ jobs:
           node-version: 22
 
       - name: Install Vercel CLI
-        run: npm install --global vercel@latest # lokaldeki `npx vercel --version` major'uyla pinlenebilir
+        run: npm install --global vercel@69.7.0
 
       - name: Strip git metadata for multi-author Hobby deploys
         run: rm -rf .git
 
       - name: Deploy to Vercel Production (Staging)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           vercel deploy --prod --yes \
-            --token="${{ secrets.VERCEL_TOKEN }}" \
-            --meta "githubCommitSha=${{ github.sha }}" \
-            --meta "githubCommitRef=${{ github.ref_name }}" \
-            --meta "githubActor=${{ github.actor }}"
+            --token="$VERCEL_TOKEN" \
+            --meta "githubCommitSha=$GITHUB_SHA" \
+            --meta "githubCommitRef=$GITHUB_REF_NAME" \
+            --meta "githubActor=$GITHUB_ACTOR"
 
       - name: Smoke test staging web root
         run: |
+          URL="https://pharmassist-web-staging.vercel.app/"
+
           for i in 1 2 3; do
-            status=$(curl -sS --max-time 10 -o /dev/null -w "%{http_code}" https://pharmassist-web-staging.vercel.app/)
+            echo "Smoke test attempt $i/3"
+
+            status=$(curl -sS \
+              --connect-timeout 5 \
+              --max-time 10 \
+              -o /dev/null \
+              -w "%{http_code}" \
+              "$URL") || status="000"
+
             if [ "$status" = "200" ]; then
               echo "Staging web OK (HTTP 200)"
               exit 0
             fi
-            echo "Attempt $i returned HTTP $status, retrying..."
-            sleep 5
+
+            echo "Attempt $i failed (HTTP $status)"
+
+            if [ "$i" -lt 3 ]; then
+              echo "Retrying in 5 seconds..."
+              sleep 5
+            fi
           done
-          echo "Staging web smoke test failed"
+
+          echo "Staging web smoke test failed after 3 attempts"
           exit 1
