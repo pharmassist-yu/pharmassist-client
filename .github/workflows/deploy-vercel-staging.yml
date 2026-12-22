@@ -1,0 +1,85 @@
+name: Deploy Staging Web to Vercel
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vercel-staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - name: Validate required secrets
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          test -n "$VERCEL_TOKEN" || { echo "Missing VERCEL_TOKEN"; exit 1; }
+          test -n "$VERCEL_ORG_ID" || { echo "Missing VERCEL_ORG_ID"; exit 1; }
+          test -n "$VERCEL_PROJECT_ID" || { echo "Missing VERCEL_PROJECT_ID"; exit 1; }
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Vercel CLI
+        run: npm install --global vercel@69.7.0
+
+      - name: Strip git metadata for multi-author Hobby deploys
+        run: rm -rf .git
+
+      - name: Deploy to Vercel Production (Staging)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          vercel deploy --prod --yes \
+            --token="$VERCEL_TOKEN" \
+            --meta "githubCommitSha=$GITHUB_SHA" \
+            --meta "githubCommitRef=$GITHUB_REF_NAME" \
+            --meta "githubActor=$GITHUB_ACTOR"
+
+      - name: Smoke test staging web root
+        run: |
+          URL="https://pharmassist-web-staging.vercel.app/"
+
+          for i in 1 2 3; do
+            echo "Smoke test attempt $i/3"
+
+            status=$(curl -sS \
+              --connect-timeout 5 \
+              --max-time 10 \
+              -o /dev/null \
+              -w "%{http_code}" \
+              "$URL") || status="000"
+
+            if [ "$status" = "200" ]; then
+              echo "Staging web OK (HTTP 200)"
+              exit 0
+            fi
+
+            echo "Attempt $i failed (HTTP $status)"
+
+            if [ "$i" -lt 3 ]; then
+              echo "Retrying in 5 seconds..."
+              sleep 5
+            fi
+          done
+
+          echo "Staging web smoke test failed after 3 attempts"
+          exit 1
